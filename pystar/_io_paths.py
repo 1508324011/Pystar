@@ -105,6 +105,10 @@ def get_sample_input_qc_path(output_root: Path, sample_id: str) -> Path:
     return _sample_artifact_path(output_root, sample_id, "input_qc.tsv")
 
 
+def get_sample_shared_path(output_root: Path, sample_id: str) -> Path:
+    return output_root / "sample_shared" / f"{_validated_sample_id(sample_id)}.json"
+
+
 def get_sample_calibration_run_dir(
     output_root: Path, sample_id: str, run_id: str
 ) -> Path:
