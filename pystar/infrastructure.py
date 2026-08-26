@@ -1,10 +1,12 @@
 import hashlib
+import math
 import re
 import yaml
+from collections.abc import Sequence
 from numbers import Integral
 from pathlib import Path
 from typing import List, Dict, Union, Any, Optional, Literal, Tuple
-from pydantic import BaseModel, model_validator, Field, ValidationError, ConfigDict
+from pydantic import BaseModel, model_validator, Field, ValidationError, ConfigDict, StrictInt
 
 
 REQUIRED_PIPELINE_RELEASE_FIELDS = (
@@ -19,6 +21,7 @@ SUPPORTED_PREPROCESSING_METHODS = {
     "gamma_correction",
     "difference_of_gaussians",
     "clip_percentile",
+    "clip_percentile_normalize",
     "clahe",
     "morpho_reconstruction_contrast",
     "min_max_normalize",
@@ -32,38 +35,79 @@ SUPPORTED_MATLAB_PREPROCESSING_METHODS = {
     "morpho_reconstruction_contrast",
 }
 SUPPORTED_PREPROCESSING_PROVIDERS = {"native", "matlab"}
+CLIP_PERCENTILE_NORMALIZE_PARAMS = {
+    "scope",
+    "min_percentile",
+    "max_percentile",
+}
 SUPPORTED_SPOT_FINDING_PROVIDERS = {"native", "matlab"}
 SUPPORTED_EXTRACTION_PROVIDERS = {"native", "matlab"}
 SUPPORTED_GLOBAL_REGISTRATION_METHODS = {"phase_corr_3d"}
 SUPPORTED_LOCAL_REGISTRATION_METHODS = {"optical_flow", "bspline", "demons_3d"}
 SUPPORTED_REGISTRATION_PROVIDERS = {"native", "matlab"}
+SAMPLE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
-# --- 辅助函数 ---
 
-def parse_range_string(s: Union[str, int, List[int]]) -> List[int]:
-    """
-    解析 FOV 列表配置。
-    支持: 1, "1-56", [1, 2, 3], "1,2,3"
-    """
-    if isinstance(s, list):
-        return s
-    if isinstance(s, int):
-        return [s]
-    if isinstance(s, str):
-        s = s.strip()
-        try:
-            # 处理 "1-56" 这种范围
-            if '-' in s:
-                start, end = map(int, s.split('-'))
-                return list(range(start, end + 1))
-            # 处理 "1,2,3" 这种逗号分隔
-            elif ',' in s:
-                return [int(x.strip()) for x in s.split(',')]
-            else:
-                return [int(s)]
-        except (ValueError, AttributeError):
-            raise ValueError(f"Invalid FOV range format: '{s}'. Use list or 'start-end' string.")
-    raise ValueError(f"Unknown type for fov_list: {type(s)}")
+class PositionRangeConfig(BaseModel):
+    start: StrictInt = Field(gt=0)
+    end: StrictInt = Field(gt=0)
+
+    @model_validator(mode='after')
+    def validate_range(self) -> 'PositionRangeConfig':
+        if self.end < self.start:
+            raise ValueError(
+                f"position range start {self.start} must be less than or equal to end {self.end}"
+            )
+        return self
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+
+PositionDeclaration = Union[StrictInt, PositionRangeConfig]
+
+
+class SampleConfig(BaseModel):
+    positions: List[PositionDeclaration]
+
+    @model_validator(mode='after')
+    def validate_positions(self) -> 'SampleConfig':
+        if not self.positions:
+            raise ValueError("sample positions must contain at least one numeric position")
+        for position in _expand_position_declarations(self.positions):
+            if position <= 0:
+                raise ValueError(f"sample position {position} must be a positive integer")
+        return self
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+
+class SampleTask(BaseModel):
+    sample_id: str
+    position_id: StrictInt
+
+    @property
+    def fov_id(self) -> int:
+        return self.position_id
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+
+def _expand_position_declarations(positions: Sequence[PositionDeclaration]) -> List[int]:
+    expanded: List[int] = []
+    for position in positions:
+        if isinstance(position, PositionRangeConfig):
+            expanded.extend(range(position.start, position.end + 1))
+        else:
+            expanded.append(position)
+    return expanded
+
+
+def _is_path_safe_sample_id(sample_id: str) -> bool:
+    if sample_id in {".", ".."}:
+        return False
+    if "/" in sample_id or "\\" in sample_id:
+        return False
+    return SAMPLE_ID_PATTERN.fullmatch(sample_id) is not None
 
 # --- Pydantic Models (数据校验) ---
 
@@ -85,28 +129,63 @@ class DatasetConfig(BaseModel):
     dimensions: Dict[str, int]
     io_chunk_size: Dict[str, int]
     
-    # Raw input from yaml
-    # Pydantic 2.0 对 Union 的解析更严格，我们允许任意类型进入，然后手动校验
-    fov_list: Union[str, List[int], int]     
-    parsed_fovs: List[int] = []              
+    samples: Dict[str, SampleConfig]
     
     # Explicit structure
     round_structure: Dict[int, List[int]]
     channel_roles: Dict[int, str]
 
+    @model_validator(mode='before')
+    @classmethod
+    def reject_removed_fov_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "fov_list" in data:
+                raise ValueError("dataset.fov_list has been removed; use dataset.samples")
+            if "parsed_fovs" in data:
+                raise ValueError("dataset.parsed_fovs is internal scheduler state and cannot be configured")
+        return data
+
     @model_validator(mode='after')
-    def parse_fovs(self):
-        """
-        Pydantic V2 风格验证器。
-        自动把 '1-56' 转换成列表。
-        """
-        raw = self.fov_list
-        try:
-            # 修改模型内部的 parsed_fovs 属性
-            self.parsed_fovs = parse_range_string(raw)
-        except Exception as e:
-            raise ValueError(f"Error parsing fov_list: {e}")
+    def validate_samples(self) -> 'DatasetConfig':
+        if not self.samples:
+            raise ValueError("dataset.samples must contain at least one sample")
+
+        seen_positions: Dict[int, str] = {}
+        for sample_id, sample in self.samples.items():
+            if not _is_path_safe_sample_id(sample_id):
+                raise ValueError(f"dataset.samples sample_id {sample_id!r} is not path-safe")
+            for position_id in _expand_position_declarations(sample.positions):
+                previous_sample = seen_positions.get(position_id)
+                if previous_sample is not None:
+                    raise ValueError(
+                        f"Duplicate position {position_id} declared in samples "
+                        f"{previous_sample!r} and {sample_id!r}"
+                    )
+                seen_positions[position_id] = sample_id
         return self
+
+    @property
+    def sample_tasks(self) -> List[SampleTask]:
+        return [
+            SampleTask(sample_id=sample_id, position_id=position_id)
+            for sample_id, sample in self.samples.items()
+            for position_id in _expand_position_declarations(sample.positions)
+        ]
+
+    @property
+    def parsed_fovs(self) -> List[int]:
+        return [task.fov_id for task in self.sample_tasks]
+
+    def tasks_for_sample(self, sample_id: str) -> List[SampleTask]:
+        sample = self.samples.get(sample_id)
+        if sample is None:
+            raise KeyError(f"Unknown sample_id {sample_id!r}")
+        return [
+            SampleTask(sample_id=sample_id, position_id=position_id)
+            for position_id in _expand_position_declarations(sample.positions)
+        ]
+
+    model_config = ConfigDict(extra='forbid')
 
 class BlueprintSegment(BaseModel):
     """One logical barcode segment in the codebook topology.
@@ -206,6 +285,42 @@ class PreprocessingStep(BaseModel):
                 f"Supported MATLAB methods: {sorted(SUPPORTED_MATLAB_PREPROCESSING_METHODS)}"
             )
 
+        if self.method == "clip_percentile_normalize":
+            param_names = set(self.params)
+            if param_names != CLIP_PERCENTILE_NORMALIZE_PARAMS:
+                missing = sorted(CLIP_PERCENTILE_NORMALIZE_PARAMS - param_names)
+                extra = sorted(param_names - CLIP_PERCENTILE_NORMALIZE_PARAMS)
+                raise ValueError(
+                    "clip_percentile_normalize params must contain exactly "
+                    "scope, min_percentile, and max_percentile; "
+                    f"missing={missing}, extra={extra}"
+                )
+
+            scope = self.params["scope"]
+            if scope not in {"position", "sample"}:
+                raise ValueError(
+                    "clip_percentile_normalize params.scope must be 'position' or 'sample'"
+                )
+
+            min_percentile = self.params["min_percentile"]
+            max_percentile = self.params["max_percentile"]
+            percentile_values = (min_percentile, max_percentile)
+            if any(isinstance(value, bool) for value in percentile_values) or any(
+                not isinstance(value, (int, float)) for value in percentile_values
+            ):
+                raise ValueError(
+                    "clip_percentile_normalize percentiles must be finite numeric percentages"
+                )
+            if not all(math.isfinite(float(value)) for value in percentile_values):
+                raise ValueError(
+                    "clip_percentile_normalize percentiles must be finite numeric percentages"
+                )
+            if not 0.0 <= float(min_percentile) < float(max_percentile) <= 100.0:
+                raise ValueError(
+                    "clip_percentile_normalize percentiles must satisfy "
+                    "0 <= min_percentile < max_percentile <= 100"
+                )
+
         return self
     
     model_config = ConfigDict(frozen=True)
@@ -245,6 +360,36 @@ class PreprocessingConfig(BaseModel):
     def validate_native_volume_workers(self) -> 'PreprocessingConfig':
         if isinstance(self.native_volume_workers, bool) or int(self.native_volume_workers) <= 0:
             raise ValueError("pipeline.preprocessing.native_volume_workers must be a positive integer")
+        return self
+
+    @model_validator(mode='after')
+    def validate_unified_normalizer_sequence(self) -> 'PreprocessingConfig':
+        unified_indices = [
+            index
+            for index, step in enumerate(self.sequence)
+            if step.method == "clip_percentile_normalize"
+        ]
+        if not unified_indices:
+            return self
+        if len(unified_indices) > 1:
+            raise ValueError(
+                "clip_percentile_normalize may occur at most once in preprocessing.sequence"
+            )
+        if unified_indices[0] != 0:
+            raise ValueError(
+                "clip_percentile_normalize must be the first preprocessing.sequence step"
+            )
+
+        legacy_normalizers = [
+            step.method
+            for step in self.sequence
+            if step.method in {"clip_percentile", "min_max_normalize"}
+        ]
+        if legacy_normalizers:
+            raise ValueError(
+                "clip_percentile_normalize cannot be combined with legacy normalizer "
+                f"{legacy_normalizers[0]!r}"
+            )
         return self
     
     model_config = ConfigDict(frozen=True)
@@ -815,7 +960,7 @@ class RegistrationConfig(BaseModel):
                 )
         return self
 
-    model_config = ConfigDict(extra='ignore', populate_by_name=True)
+    model_config = ConfigDict(extra='forbid', populate_by_name=True)
 
 class SpotiflowConfig(BaseModel):
     """Spotiflow model and probability threshold parameters."""
@@ -912,7 +1057,7 @@ class SpotFindingConfig(BaseModel):
 
         return self
 
-    model_config = ConfigDict(extra='ignore')
+    model_config = ConfigDict(extra='forbid')
     
 class ExtractionConfig(BaseModel):
     """Signal extraction configuration.
@@ -1027,6 +1172,8 @@ class PipelineConfig(BaseModel):
             )
 
         return self
+
+    model_config = ConfigDict(extra='forbid')
 
     def qc_images_enabled(self) -> bool:
         """Backward-compatible effective switch for QC image generation.
