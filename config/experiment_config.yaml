@@ -2,7 +2,7 @@
 # 1. Dataset Specs
 # ==========================================
 # 这一节描述“数据在哪里、每张图像长什么样、每轮有哪些通道”。
-# 通常新数据集最先需要修改的是 raw_data_path、filename_pattern、fov_list、round_structure、channel_roles。
+# 通常新数据集最先需要修改的是 raw_data_path、filename_pattern、samples、round_structure、channel_roles。
 dataset:
   # 原始 TIFF 数据根目录。
   # 作用：ImageLoader 会在这个目录下按 filename_pattern 查找每个 FOV / round / channel 的图像。
@@ -43,12 +43,16 @@ dataset:
 
   # --- 显式结构定义 (Explicit Structure) ---
 
-  # 要处理的 FOV ID。
-  # 支持写法：
-  #   "1-324" 表示连续范围；
-  #   [1, 2, 5, 8] 表示只处理指定 FOV。
-  # 调参建议：调试时先用小列表；正式跑全数据时再切回完整范围。
-  fov_list: "1-324"
+  # 必填的命名 sample 配置。每个 sample 的 positions 只能写正数 numeric
+  # Position ID，或包含正数 start/end 的闭区间。
+  # 调度顺序先按 sample 声明顺序，再按 positions 声明顺序；范围按升序展开并包含两端。
+  # 例如：sample_a: {positions: [1, 2, {start: 5, end: 8}]}。
+  # 这里的 position_id 是 numeric integer；字符串、浮点数和布尔值都会被拒绝。
+  samples:
+    leica_testis:
+      positions:
+        - start: 1
+          end: 324
 
   # 每个 round 包含哪些 channel。
   # 作用：定义 ImageLoader 应该读取哪些 channel，以及 decoding / registration 可用的通道集合。
@@ -298,12 +302,20 @@ pipeline:
     native_volume_workers: 4
 
     # 有序预处理流水线。程序严格按 sequence 顺序执行，每一步输出作为下一步输入。
+    # 如启用 clip_percentile_normalize，它必须是第一步且 provider 必须是 native。
+    # raw TIFF 只允许 uint8/uint16；scope=sample 时 preflight 生成 sample bounds，worker
+    # 缺少 sample context 会直接失败，不会回退到 position scope。
     # 每个 step 的通用字段：
     #   method   = 预处理方法名。
     #   provider = "native" 或 "matlab"；使用 matlab 时需配置 providers.matlab.preprocessing。
     #   params   = 该方法的参数字典；无参数时写 {}。
     #
     # 当前 native 可选 method 与 params：
+    #   clip_percentile_normalize:
+    #     params 必须包含 scope、min_percentile、max_percentile；scope 可为 position/sample。
+    #     percentiles 必须满足 0 <= min_percentile < max_percentile <= 100。
+    #     先裁剪到 [lower, upper]，再按 (value - lower) / (upper - lower) 映射到 [0,1]；
+    #     因此 lower > 0 时也必须先减去 lower。
     #   none:
     #     无操作，占位用；params: {}。
     #   median_filter:

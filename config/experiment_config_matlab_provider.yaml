@@ -59,12 +59,16 @@ dataset:
 
   # --- 显式结构定义 (Explicit Structure) ---
 
-  # 要处理的 FOV ID。
-  # 支持写法：
-  #   "1-324" 表示连续范围；
-  #   [1, 2, 5, 8] 表示只处理指定 FOV。
-  # 调参建议：调试时先用小列表；正式跑全数据时再切回完整范围。
-  fov_list: "1-324"
+  # 必填的命名 sample 配置。每个 sample 的 positions 只能写正数 numeric
+  # Position ID，或包含正数 start/end 的闭区间。
+  # 调度顺序先按 sample 声明顺序，再按 positions 声明顺序；范围按升序展开并包含两端。
+  # 例如：sample_a: {positions: [1, 2, {start: 5, end: 8}]}。
+  # 这里的 position_id 是 numeric integer；字符串、浮点数和布尔值都会被拒绝。
+  samples:
+    leica_testis:
+      positions:
+        - start: 1
+          end: 324
 
   # 每个 round 包含哪些 channel。
   # 作用：定义 ImageLoader 应该读取哪些 channel，以及 decoding / registration 可用的通道集合。
@@ -289,6 +293,9 @@ pipeline:
     enable: true
 
     # 有序预处理流水线。
+    # clip_percentile_normalize 不属于 MATLAB provider；如使用它，必须作为第一步并
+    # 指定 provider: native。raw TIFF 只允许 uint8/uint16，scope=sample 不会回退到 position。
+    # 本文件下面的 MATLAB provider 示例保持原有的 MATLAB preprocessing 路线。
     # 与默认 native 示例顺序相同，但每一步 provider 都切到 matlab，以对齐 Experiment 1。
     sequence:
       # Step 0: 占位/基础去噪。
