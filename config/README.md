@@ -2,6 +2,9 @@
 
 `experiment_config.yaml` 是当前发布仓库的示例入口。它采用当前开发工作区的可读版式：用分段标题组织模块、用行内列表表示短参数、并在关键参数旁直接写清楚可修改项和含义。`pipeline` 段已经同步到当前最接近 MATLAB/STATE 行为的 Python-native 参考参数。
 
+`dataset.samples` 是当前唯一的 sample/Position 配置入口。配置加载使用同一个
+`load_config()` schema，两个 shipped template 都可以直接通过该 loader 读取。
+
 运行前通常只需要先改三类路径：
 
 - `dataset.raw_data_path`：原始 TIFF 数据根目录。
@@ -20,9 +23,42 @@
 - `pixel_size_xy_nm` / `pixel_size_z_nm`：像素物理尺寸，用于记录显微镜几何信息。
 - `dimensions`：单个 FOV 的体数据尺寸，当前 Leica 示例为 `z=42`、`height=2048`、`width=2048`。
 - `io_chunk_size`：读写大图像时使用的 chunk 尺寸。
-- `fov_list`：要处理的 FOV 范围，例如 `1-324`。
+- `samples`：以命名 sample 为 key 的 mapping。每个 sample 必须提供 `positions` 列表，列表元素是正数 numeric Position ID，或包含正数 `start` 和 `end` 的闭区间。
+- `samples` 的顺序是调度顺序的一部分：先按 sample 声明顺序，再按 `positions` 声明顺序；范围按升序展开并包含两端。Position ID 必须是 YAML integer，不能是字符串、浮点数或布尔值。
+- 配置和调度使用 `position_id` 语义。现有下游 API、日志和 `Position{...}` 输出目录继续使用内部 `fov_id` 术语；`fov_id` 不是配置字段。
 - `round_structure`：每轮可用 channel 列表。示例用 `1: [0, 1, 2, 3]` 这种逐轮展开写法，便于检查输入数据结构。
 - `channel_roles`：每个 channel 的角色，`seq` 表示测序 channel，`anchor` 表示 anchor channel。
+
+最小 sample 配置形状如下：
+
+```yaml
+dataset:
+  samples:
+    sample_a:
+      positions: [1, 7, {start: 9, end: 12}]
+```
+
+运行 worker 前先执行 `scripts/preflight_samples.py`。它按所选 sample 解析调度任务，
+并根据 `clip_percentile_normalize` 配置选择 preparation mode：
+
+- 未配置 `clip_percentile_normalize`：只返回任务，不构造 `ImageLoader`、不展开 glob、
+  不读 TIFF，并删除所选 sample 的旧 manifest/QC/bounds。
+- `scope: position`：只写 worker-facing 的 deferred path-only manifest；preflight
+  不写 QC/bounds，并删除所选 sample 的旧 QC/bounds。
+- `scope: sample`：检查 raw TIFF，写 exact manifest、input QC 和 sample bounds。
+
+```bash
+python scripts/preflight_samples.py --config my_config.yaml
+python scripts/preflight_samples.py --config my_config.yaml --sample sample_a
+```
+
+`--sample` 同时限制 preflight 和 worker 的任务索引；cheap mode 只清理该 sample 的旧
+artifacts，不会删除其他 sample。sample normalization bounds 默认复用；输入或
+percentiles 改变后使用 `--recalibrate`，它会在验证通过后替换旧 bounds。直接执行上述
+命令时 preflight 在当前主机运行；`scripts/run_pystar.sh` 则只在登录节点提交
+preparation/controller 作业，由该计算节点作业执行 preflight 和 codebook preflight，
+再以 `afterok` 依赖提交 worker array。这样需要 raw TIFF 扫描的 sample-scope preflight
+不会在登录节点运行。
 
 ## `codebook`
 
@@ -35,7 +71,7 @@
 
 ## `providers`
 
-`providers.matlab` 记录 MATLAB provider seam 的 runtime 路径和入口函数。默认 pipeline 仍使用 `provider: native`；当用户显式选择 MATLAB provider 且 runtime manifest、entrypoint、transform artifact、`flow_3d` sidecar、scope metadata 与 schema 合同都验证通过时，MATLAB provider 路线可以参与 release-valid `image_warp` provenance。
+`providers.matlab` 记录 MATLAB provider seam 的 runtime 路径和入口函数。默认 pipeline 仍使用 `provider: native`；当用户显式选择 MATLAB provider 且 runtime manifest、entrypoint、transform artifact、适用轮次的 `flow_3d` sidecar、scope metadata 与 schema 合同都验证通过时，MATLAB provider 路线可以参与 release-valid `image_warp` provenance。
 
 MATLAB provider 不做静默 fallback：MATLAB runtime、MATLAB Engine、entrypoint、sidecar 或输出 schema 不可用/不合法时应直接失败，而不是自动回退到 native provider。
 
@@ -63,6 +99,26 @@ MATLAB provider 不做静默 fallback：MATLAB runtime、MATLAB Engine、entrypo
 - `histogram_match` with `scope: inter_round`：跨 round 直方图匹配。
 - `histogram_match` with `scope: intra_round`：round 内 channel 直方图匹配。
 - `morpho_reconstruction_contrast`：形态学重建增强；当前参考参数为 `radius: 6`、`downsample_factor: 0.25`。
+- `clip_percentile_normalize`：统一的 raw integer 百分位裁剪归一化。它必须是 `sequence` 第一步，且只能使用 `provider: native`；params 必须包含 `scope`、`min_percentile` 和 `max_percentile`。
+
+该 normalizer 的 raw TIFF 只接受 `uint8` 或 `uint16`，不接受 float dtype。`scope: position`
+在 worker 中为每个 Position 的 raw volume 计算 bounds；`scope: sample` 在 preflight 阶段为所选
+sample 按 round/channel 生成共享 bounds，worker 缺少 sample context 时直接失败，不会
+回退到 position scope。percentiles 必须满足 `0 <= min_percentile < max_percentile <= 100`。
+计算出的 `lower` 和 `upper` 用于先裁剪，再按 `(value - lower) / (upper - lower)`
+映射到 `[0, 1]`，所以 `lower > 0` 时也必须先减去 lower。
+
+```yaml
+pipeline:
+  preprocessing:
+    sequence:
+      - method: "clip_percentile_normalize"
+        provider: "native"
+        params:
+          scope: "sample"
+          min_percentile: 0.1
+          max_percentile: 99.9
+```
 
 默认每步 `provider: native`，对应纯 Python 实现。默认 native 示例显式设置 `native_volume_workers: 4`，这是 Stage33 FOV1 真实数据验证通过的 opt-in native FOV-volume 调度策略；如需最保守地复现历史串行行为，可改为 `1`。该值必须是正整数。只有在 inter-round / intra-round 参考图已经物化后，eligible volume 才会以有界 worker 数并行处理。该开关只改变调度，不改变 `histogram_match` 语义、clean TIFF 文件名或 production provenance schema。
 
@@ -79,6 +135,10 @@ MATLAB provider 不做静默 fallback：MATLAB runtime、MATLAB Engine、entrypo
 - `guards.reject_if_correlation_worse: true`：局部 refinement 如果让相关性变差，应拒绝该 refinement。
 - `save_displacement_fields`：保存位移场，便于后续 signal extraction 和调试。
 - `save_registered_images`：是否保存 registered image；默认关闭以减少输出体积。
+
+Transform manifest 的每个轮次都必须包含 shape 为 `(3,)` 且所有分量有限的 `global_shift_3d`。只有局部稠密配准实际产生位移场时才写 `flow_3d` sidecar；非参考轮通常必须提供该 sidecar。唯一豁免是全局相关性低于阈值后显式写入 `registration_status: skipped_low_global_corr` 和 `application_policy: global_only` 的轮次：该轮次只应用全局位移，Gate 0 将其列入 `accepted_global_only_rounds`，并保持 `expected = delivered ∪ accepted_global_only ∪ missing` 的两两不相交账目。
+
+Transform manifest 使用 `numpy.load(..., allow_pickle=True)` 读取 Python-object `.npy`，所以输出/manifest 目录必须作为可信目录边界管理。只加载由本管道生成且由可信用户和进程控制的工件；不得加载来自不可信来源的 manifest。本次修复不改变现有序列化格式。
 
 ### `pipeline.spot_finding`
 
@@ -107,6 +167,6 @@ MATLAB provider 不做静默 fallback：MATLAB runtime、MATLAB Engine、entrypo
 
 ## MATLAB provider 状态
 
-当前 PyStar 可以通过 MATLAB provider 调用 MATLAB-backed preprocessing/registration/spot finding/extraction seam；内部 benchmark 中，全 MATLAB-provider 路线已经能接近 STATE。这个能力仍处于测试阶段，不是默认生产路径，也不替代 Python-native 示例配置；release-valid 状态按 artifact 合同验证决定：provider 名称本身不会自动把 release contract 降级为 `debug_only`，但 runtime manifest、transform manifest、`flow_3d` sidecar、field semantics、scope metadata、spot/intensity schema 任一不满足合同都会 fail loudly，`image_warp` 也仍要求 `release_gate.status == "valid"`。
+当前 PyStar 可以通过 MATLAB provider 调用 MATLAB-backed preprocessing/registration/spot finding/extraction seam；内部 benchmark 中，全 MATLAB-provider 路线已经能接近 STATE。这个能力仍处于测试阶段，不是默认生产路径，也不替代 Python-native 示例配置；release-valid 状态按 artifact 合同验证决定：provider 名称本身不会自动把 release contract 降级为 `debug_only`，但 runtime manifest、transform manifest、适用轮次的 `flow_3d` sidecar、field semantics、scope metadata、spot/intensity schema 任一不满足合同都会 fail loudly，`image_warp` 也仍要求 `release_gate.status == "valid"`。
 
 如果需要复现实验性 all-MATLAB provider 路线，请从 `experiment_config_matlab_provider.yaml` 开始改路径。该示例的算法参数对齐 2026-04-28 Experiment 1 MATLAB-provider as-run 配置；它保留 `scope_mode: full_fov`，但 local registration 使用 MATLAB subtile 4x4 tiling；这和“只处理一个 tile_local”不同，输出仍覆盖完整 Position。`coordinate_mapping` 仍是 legacy diagnostic 路线，不随 MATLAB provider 的 `image_warp` 合同提升而变成 release-valid。

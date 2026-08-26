@@ -9,12 +9,14 @@ PyStar 是一个面向空间转录组图像处理的 Python 管道，覆盖从�
 - 当前推荐的 native spot finding baseline（`algorithm: peak_local_max`）
 - 本次同步纳入的非 MATLAB 运行时改进
 - 以 `config/experiment_config.yaml` 为示例入口、在本仓库内运行的 Python 管道
-- 基于合同验证的 MATLAB provider 路线：当 MATLAB runtime manifest、entrypoint、transform manifest、`flow_3d` sidecar、field semantics、scope metadata 与 spot/intensity schema 均通过 fail-loud 校验时，MATLAB preprocessing/registration/spot finding/extraction 可用于 release-valid `image_warp` provenance。
+- 基于合同验证的 MATLAB provider 路线：当 MATLAB runtime manifest、entrypoint、transform manifest、适用轮次的 `flow_3d` sidecar、field semantics、scope metadata 与 spot/intensity schema 均通过 fail-loud 校验时，MATLAB preprocessing/registration/spot finding/extraction 可用于 release-valid `image_warp` provenance。
 
 ### 仍需注意
 - Python-native 示例仍是默认入口；MATLAB-backed 路线需要用户显式配置 `provider: matlab` 并准备可用的 MATLAB Engine 与仓库内 runtime 资源。
 - `coordinate_mapping` 仍是 legacy diagnostic 路线，不随 MATLAB provider 的 `image_warp` 合同提升而变成 release-valid。
 - MATLAB provider 不做静默 fallback：MATLAB runtime、entrypoint、sidecar 或输出 schema 不满足合同时会直接失败，而不是自动回退到 native provider。
+- Transform manifest 的每个轮次都必须持久化有限的三分量 `global_shift_3d`。只有局部稠密配准实际产生位移场时才写 `flow_3d` sidecar；非参考轮通常必须提供该 sidecar，唯一受限豁免是显式标记为 `registration_status: skipped_low_global_corr` 且 `application_policy: global_only` 的轮次。该轮次只回放全局位移，并在 Gate 0 的 `accepted_global_only_rounds` 中单独记账。
+- Transform manifest 是通过 `numpy.load(..., allow_pickle=True)` 加载的 Python-object `.npy`。因此输出/manifest 目录属于可信目录边界：只加载由本管道生成且由可信用户和进程控制的工件，不要加载来自不可信来源的 manifest。当前序列化格式在本次修复中保持不变。
 
 > MATLAB 相关代码和 `matlab_runtime/` 资源保留在仓库中，目的是让开发、验证和兼容性工作保持可见。它们可以被 PyStar provider seam 调用；release-valid 与否由持久化 artifact 合同决定，而不是由 provider 名称本身决定。
 
@@ -46,7 +48,7 @@ pixi run --manifest-path env/pixi.toml -e pystar python -c "import pystar; print
 - 配置说明：`config/README.md`
 - 当前示例配置默认走 **Python-native** 主线（`provider: native`）
 - 当前示例使用 `pipeline.spot_finding.algorithm: peak_local_max`，参考阈值为 `threshold_rel: 0.1`
-- 若你手动启用 MATLAB provider，请将其视为测试功能，而不是默认生产路径，并确认 MATLAB Engine、runtime manifest、entrypoint、transform sidecar 与 schema 合同都可用；MATLAB-provider 示例中的 local registration 使用 full-FOV 覆盖下的 4x4 subtile tiling。示例中的数据路径仍是发布站点占位路径，运行前必须按实际数据修改。
+- 若你手动启用 MATLAB provider，请将其视为测试功能，而不是默认生产路径，并确认 MATLAB Engine、runtime manifest、entrypoint、适用的 transform sidecar 与 schema 合同都可用；MATLAB-provider 示例中的 local registration 使用 full-FOV 覆盖下的 4x4 subtile tiling。示例中的数据路径仍是发布站点占位路径，运行前必须按实际数据修改。
 
 建议不要直接改仓库内的示例文件，而是复制一份自己的配置：
 
@@ -54,11 +56,16 @@ pixi run --manifest-path env/pixi.toml -e pystar python -c "import pystar; print
 cp config/experiment_config.yaml my_config.yaml
 ```
 
-运行前至少修改三类路径：
+运行前至少修改四类配置：原始数据路径、命名 sample 的 Position 列表、码本路径和输出路径。
 
 ```yaml
 dataset:
   raw_data_path: "/path/to/raw_data"
+  samples:
+    sample_a:
+      positions:
+        - start: 1
+          end: 3
 
 codebook:
   gene_list: "/path/to/raw_data/genes.csv"
@@ -68,12 +75,22 @@ pipeline:
     directory: "/path/to/output_pystar"
 ```
 
-第一次 smoke test 建议只跑一个 FOV，例如：
+`dataset.samples` 是必填配置。它是一个以 sample 名称为 key 的 mapping，每个 sample
+必须有 `positions` 列表。列表元素只能是正数 numeric Position ID，或包含正数 `start`
+和 `end` 的闭区间；例如：
 
 ```yaml
 dataset:
-  fov_list: [1]
+  samples:
+    sample_a:
+      positions: [1, 7, {start: 9, end: 12}]
 ```
+
+调度顺序是确定的：先按 YAML 中 `dataset.samples` 的声明顺序排列 sample，再按每个
+sample 的 `positions` 声明顺序排列 Position。范围按升序展开，包含两端。Position ID
+必须是 YAML numeric integer，不能写成字符串、浮点数或布尔值。配置字段使用
+`position_id` 语义；已有下游 API、日志和 `Position{...}` 输出目录仍使用内部
+`fov_id` 术语，但 `fov_id` 不是可配置字段。
 
 默认示例的文件匹配模式是：
 
@@ -105,36 +122,102 @@ filename_pattern: "round{round:03d}/Position{fov}/*_ch{ch}.tif"
 
 ```bash
 pixi run --manifest-path env/pixi.toml -e pystar \
-  python -c "from pystar.infrastructure import load_config; cfg = load_config('my_config.yaml'); print(cfg.dataset.parsed_fovs[:5])"
+  python -c "from pystar.infrastructure import load_config; cfg = load_config('my_config.yaml'); print([(task.sample_id, task.position_id) for task in cfg.dataset.sample_tasks[:5]])"
 ```
 
-### 2. 本地单 FOV smoke test
+### 2. Sample preflight 与本地 smoke test
 
-没有 SLURM 时，直接调用 worker 脚本跑一个 FOV：
+在启动 worker 前，先运行 sample preflight。它会按确定的 sample/Position 顺序解析
+所选任务，并根据 `clip_percentile_normalize` 配置进入三种 preparation mode：
+
+- 未配置 `clip_percentile_normalize`：只返回调度任务，不构造 `ImageLoader`，不展开 glob，
+  不读取 TIFF，也不保留所选 sample 的旧 manifest/QC/bounds。
+- `scope: position`：只写 `sample_<sample_id>_manifest.json`，其中 raw 路径是
+  worker 延迟解析的 `deferred_path` 声明；preflight 不写 QC/bounds，也会移除所选 sample
+  旧的 QC/bounds。
+- `scope: sample`：preflight 会解析 exact raw path、读取 TIFF、写入
+  `sample_<sample_id>_manifest.json`、`sample_<sample_id>_input_qc.tsv` 和
+  `sample_<sample_id>_normalization_bounds.json`。
+
+完整配置的 preflight：
+
+```bash
+pixi run --manifest-path env/pixi.toml -e pystar \
+  python scripts/preflight_samples.py --config my_config.yaml
+```
+
+只检查一个命名 sample：
+
+```bash
+pixi run --manifest-path env/pixi.toml -e pystar \
+  python scripts/preflight_samples.py \
+  --config my_config.yaml \
+  --sample sample_a
+```
+
+`--sample` 会把 preflight 和后续 `task_id` 的范围限制为该 sample；cheap mode 只清理
+该 sample 的旧 artifacts，不会删除其他 sample。对已有的 sample normalization bounds，
+默认会复用已验证 artifact；只有确认原始输入或 percentiles 已改变时才加
+`--recalibrate`，它会在验证通过后替换该 sample 的 bounds。preflight 失败时会返回
+非零状态；`scripts/run_pystar.sh` 的 compute-side preparation/controller 作业会在该处
+失败，并且不会提交 worker array。
+
+启用 `clip_percentile_normalize` 时，raw TIFF 只接受 `uint8` 或 `uint16`，不接受
+float dtype。该步骤必须是 `pipeline.preprocessing.sequence` 的第一步，并且只能使用
+`provider: native`，不能和旧的 `clip_percentile` 或 `min_max_normalize` 同时配置：
+
+```yaml
+pipeline:
+  preprocessing:
+    sequence:
+      - method: "clip_percentile_normalize"
+        provider: "native"
+        params:
+          scope: "sample"
+          min_percentile: 0.1
+          max_percentile: 99.9
+```
+
+`scope: position` 会在 worker 中为当前 Position 的每个 raw volume 计算 bounds。
+`scope: sample` 会在 preflight 阶段按 sample 汇总同一 round/channel 的 raw histogram，
+worker 只读取该 sample 的 bounds，绝不回退到 position scope。`min_percentile` 和
+`max_percentile` 必须满足 `0 <= min_percentile < max_percentile <= 100`。归一化先把
+输入裁剪到 `[lower, upper]`，再使用 `(value - lower) / (upper - lower)` 映射到
+`[0, 1]`；因此当 `lower > 0` 时也必须先减去 lower，低于或等于 lower 的值为 0，
+高于或等于 upper 的值为 1。
+
+没有 SLURM 时，直接调用 worker 脚本跑一个 Position。`--task_id` 是所选调度列表的
+1-based 索引，不是 Position ID；不指定 `--sample` 时它索引全部声明的 sample，指定
+后只索引所选 sample：
 
 ```bash
 pixi run --manifest-path env/pixi.toml -e pystar \
   python scripts/batch_pystar.py \
   --config my_config.yaml \
-  --task_id 1
+  --task_id 1 \
+  --sample sample_a
 ```
 
-`--task_id` 是 `dataset.fov_list` 的 **1-based 索引**，不一定等于 FOV 编号。例如：
+例如以下配置的调度顺序是 `sample_a` 的 Position 7、9、12，再到 `sample_b` 的
+Position 2：
 
 ```yaml
 dataset:
-  fov_list: [7, 9, 12]
+  samples:
+    sample_a:
+      positions: [7, 9, 12]
+    sample_b:
+      positions: [2]
 ```
 
 对应关系是：
 
 ```text
---task_id 1 -> FOV 7
---task_id 2 -> FOV 9
---task_id 3 -> FOV 12
+--sample sample_a --task_id 1 -> Position 7
+--sample sample_a --task_id 2 -> Position 9
+--sample sample_a --task_id 3 -> Position 12
+--task_id 4 -> Position 2
 ```
-
-确认单个 FOV 输出正常后，再扩大 `fov_list` 范围。
 
 在直接启动 worker 前，先生成一次共享 codebook debug CSV：
 
@@ -146,7 +229,7 @@ pixi run --manifest-path env/pixi.toml -e pystar \
 
 该命令只会写入 `<pipeline.output.directory>/compiled_codebook_debug.csv`；FOV worker 不会在根目录或 `Position*/output_pystar/` 下生成副本。
 
-### 3. Python API 方式运行完整单个 FOV 流程
+### 3. Python API 方式运行完整单个 Position 流程
 
 ```python
 from pystar.infrastructure import load_config
@@ -159,7 +242,8 @@ from pystar.io import ImageLoader
 
 cfg = load_config("my_config.yaml")
 
-fov_id = cfg.dataset.parsed_fovs[0]
+position_id = cfg.dataset.sample_tasks[0].position_id
+fov_id = position_id
 
 sanitizer = DataSanitizer(cfg)
 sanitizer.sanitize_fov(fov_id)
@@ -186,7 +270,18 @@ decoder.decode_fov(fov_id)
 bash scripts/run_pystar.sh my_config.yaml
 ```
 
-脚本会通过 `env/pixi.toml` 环境提交 `scripts/batch_pystar.py`，这是当前发布仓库布局下的集群批处理入口。
+提交单个 sample，并在 preflight 后重新生成该 sample 的 normalization bounds：
+
+```bash
+bash scripts/run_pystar.sh my_config.yaml --sample sample_a --recalibrate
+```
+
+登录节点只提交一个 preparation/controller 作业。它在计算节点中执行 sample preflight 和
+codebook preflight；成功后根据 preflight 的 `tasks=N` 动态提交受 `afterok` 依赖保护的
+`scripts/batch_pystar.py` worker array。逻辑 round/channel 排序已经在每个 worker 内完成，
+不会在登录节点读取 raw TIFF。
+
+准备作业和 worker array 都使用 `env/pixi.toml` 环境。这是当前发布仓库布局下的集群批处理入口。
 
 > `scripts/run_pystar.sh` 是 SLURM 模板，不是通用本地运行脚本。使用前请按你的集群修改 partition、qos、time、`Batch_FOV`、`CPUS_PER_FOV` 等资源设置。若你不在 SLURM 环境中，请直接使用上面的单 FOV smoke test 命令或 Python API。
 
