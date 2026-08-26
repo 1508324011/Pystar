@@ -211,8 +211,10 @@ def test_batch_runner_uses_canonical_stage_labels_without_control_flow_rewrite()
     assert fragment_positions == sorted(fragment_positions)
 
 
-def test_launcher_preflights_codebook_before_submitting_the_fov_array() -> None:
+def test_launcher_defers_preflight_to_the_compute_preparation_job() -> None:
     launcher = Path(__file__).resolve().parents[2] / "scripts" / "run_pystar.sh"
     source = launcher.read_text(encoding="utf-8")
 
-    assert source.index('python scripts/preflight_codebook.py --config "$CONFIG_FILE"') < source.index("sbatch << EOF")
+    assert "python scripts/preflight_samples.py" not in source
+    assert "python scripts/preflight_codebook.py" not in source
+    assert "scripts/prepare_pystar_slurm.sh" in source
