@@ -261,7 +261,7 @@ def test_preflight_codebook_cli_writes_root_debug_csv_once_without_position_copy
     config_path = tmp_path / "config.yaml"
     config_data = yaml.safe_load((project_root / "config" / "experiment_config.yaml").read_text(encoding="utf-8"))
     config_data["dataset"]["raw_data_path"] = str(tmp_path / "raw")
-    config_data["dataset"]["fov_list"] = [FOV_ID]
+    config_data["dataset"]["samples"] = {"codebook_fixture": {"positions": [FOV_ID]}}
     config_data["dataset"]["round_structure"] = {1: [0], 2: [0]}
     config_data["dataset"]["channel_roles"] = {0: "seq"}
     config_data["codebook"] = {

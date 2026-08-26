@@ -30,6 +30,7 @@ from ._artifact_schemas import (
 )
 from ._registration_performance import array_diagnostics_descriptor
 from .infrastructure import ExperimentConfig
+from .runtime_artifacts import is_explicit_global_only_transform
 from .extraction_utils import (
     RoundExtractionTransformPlan,
     _CoordinateMappingSamplingPlan,
@@ -87,7 +88,9 @@ def _expected_values(values: tuple[str, ...]) -> str:
     return ", ".join(repr(value) for value in values)
 
 
-def _validate_extraction_string(value: object, *, field_name: str, expected: tuple[str, ...]) -> str:
+def _validate_extraction_string(
+    value: object, *, field_name: str, expected: tuple[str, ...]
+) -> str:
     if not isinstance(value, str):
         raise ValueError(
             f"{field_name} must be a string; expected one of: {_expected_values(expected)}"
@@ -140,7 +143,9 @@ def _resolve_extraction_route(config: ExperimentConfig) -> _ExtractionRoute:
     extraction_cfg = getattr(getattr(config, "pipeline", None), "extraction", None)
     return _build_extraction_route(
         provider_value=getattr(extraction_cfg, "provider", None),
-        transform_application_mode_value=getattr(extraction_cfg, "transform_application_mode", None),
+        transform_application_mode_value=getattr(
+            extraction_cfg, "transform_application_mode", None
+        ),
     )
 
 
@@ -166,9 +171,7 @@ def _build_extraction_route(
             f"Unsupported extraction route: provider={provider!r}, "
             f"transform_application_mode={transform_application_mode!r}"
         )
-        raise ValueError(
-            message
-        )
+        raise ValueError(message)
     return _ExtractionRoute(
         provider=provider,
         transform_application_mode=transform_application_mode,
@@ -197,8 +200,14 @@ class _ExtractionHotPathProfiler:
             self._events.append(
                 {
                     "bucket": bucket,
-                    "elapsed_wall_ms": round((time.perf_counter() - started) * 1000.0, 3),
-                    "details": {key: value for key, value in details.items() if value is not None},
+                    "elapsed_wall_ms": round(
+                        (time.perf_counter() - started) * 1000.0, 3
+                    ),
+                    "details": {
+                        key: value
+                        for key, value in details.items()
+                        if value is not None
+                    },
                 }
             )
 
@@ -230,10 +239,20 @@ def _extraction_profile_enabled(config: ExperimentConfig) -> bool:
     extraction_cfg = getattr(getattr(config, "pipeline", None), "extraction", None)
     config_flag = any(
         bool(getattr(extraction_cfg, attr, False))
-        for attr in ("profile_hot_path", "profiling_enabled", "enable_hot_path_profiling")
+        for attr in (
+            "profile_hot_path",
+            "profiling_enabled",
+            "enable_hot_path_profiling",
+        )
     )
-    env_flag = os.environ.get("PYSTAR_EXTRACTION_PROFILE", "").strip().lower() in {"1", "true", "yes", "on"}
+    env_flag = os.environ.get("PYSTAR_EXTRACTION_PROFILE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
     return bool(config_flag or env_flag)
+
 
 class SignalMiner:
     """Extract per-round sequencing-channel intensities at detected spots.
@@ -252,7 +271,11 @@ class SignalMiner:
     semantics rather than contract handling.
     """
 
-    def __init__(self, config: ExperimentConfig, matlab_session_owner: Optional[MatlabSharedSessionOwner] = None):
+    def __init__(
+        self,
+        config: ExperimentConfig,
+        matlab_session_owner: Optional[MatlabSharedSessionOwner] = None,
+    ):
         self.cfg = config
         self.loader = ImageLoader(config)
         self._matlab_session_owner = matlab_session_owner
@@ -284,7 +307,7 @@ class SignalMiner:
 
     def _expected_field_semantics(self) -> dict[str, str]:
         return self.cfg.pipeline.field_semantics.as_dict()
-        
+
     def _load_transforms(self, fov_id: int) -> dict[Any, Any]:
         base_dir = Path(self.cfg.pipeline.output.directory)
         return load_transform_manifest(
@@ -344,14 +367,16 @@ class SignalMiner:
                 source_transform_data=transform_data,
             )
 
-    def _validate_scope_contract(self, fov_id: int, transforms: dict[Any, Any]) -> dict[str, Any]:
-        provenance = transforms.get('_provenance')
+    def _validate_scope_contract(
+        self, fov_id: int, transforms: dict[Any, Any]
+    ) -> dict[str, Any]:
+        provenance = transforms.get("_provenance")
         if not isinstance(provenance, dict):
             raise ValueError(
                 f"FOV {fov_id} transform manifest is missing _provenance; explicit scope metadata is required before extraction"
             )
 
-        contract = provenance.get('release_contract')
+        contract = provenance.get("release_contract")
         if not isinstance(contract, dict):
             raise ValueError(
                 f"FOV {fov_id} transform manifest is missing release_contract; explicit scope metadata is required before extraction"
@@ -365,12 +390,12 @@ class SignalMiner:
             f" [Miner] Scope contract: requested={scope_contract['requested_scope_mode']} | delivered={scope_contract['delivered_coverage']} | status={scope_contract['scope_status']}"
         )
 
-        if not scope_contract['scope_valid']:
+        if not scope_contract["scope_valid"]:
             raise ValueError(
                 f"FOV {fov_id} scope contract mismatch: requested {scope_contract['requested_scope_mode']!r} but registration delivered {scope_contract['delivered_coverage']!r}; scope_status={scope_contract['scope_status']!r}. Extraction will not proceed."
             )
 
-        if scope_contract['scope_status'] != 'valid':
+        if scope_contract["scope_status"] != "valid":
             raise ValueError(
                 f"FOV {fov_id} scope contract is not extraction-legal: scope_status={scope_contract['scope_status']!r}"
             )
@@ -383,7 +408,7 @@ class SignalMiner:
         transforms: Mapping[Any, Any],
         contract: dict[str, Any],
     ) -> dict[str, Any] | None:
-        delivered_coverage = contract['delivered_coverage']
+        delivered_coverage = contract["delivered_coverage"]
         resolved_scope: dict[str, Any] | None = None
         missing_rounds: list[int] = []
 
@@ -392,14 +417,16 @@ class SignalMiner:
                 continue
             if isinstance(transform_data, RoundExtractionTransformPlan):
                 scope_metadata = transform_data.scope_public_payload()
-            elif isinstance(transform_data, dict) and 'global_shift_3d' in transform_data:
+            elif (
+                isinstance(transform_data, dict) and "global_shift_3d" in transform_data
+            ):
                 scope_metadata = get_transform_scope(transform_data)
             else:
                 continue
             if scope_metadata is None:
                 missing_rounds.append(int(round_id))
                 continue
-            if scope_metadata['coverage_mode'] != delivered_coverage:
+            if scope_metadata["coverage_mode"] != delivered_coverage:
                 raise ValueError(
                     f"FOV {fov_id} round {round_id} scope metadata reports "
                     f"{scope_metadata['coverage_mode']!r}, but release_contract delivered_coverage is "
@@ -415,7 +442,7 @@ class SignalMiner:
                     f"FOV {fov_id} transform manifest mixes inconsistent round _scope metadata; round {round_id} differs from earlier rounds"
                 )
 
-        if delivered_coverage == 'tile_local':
+        if delivered_coverage == "tile_local":
             if missing_rounds:
                 raise ValueError(
                     f"FOV {fov_id} tile_local manifest is missing per-round _scope metadata for rounds {sorted(missing_rounds)}"
@@ -427,28 +454,30 @@ class SignalMiner:
 
         return resolved_scope
 
-    def _validate_image_warp_contract(self, fov_id: int, transforms: dict[Any, Any]) -> None:
-        provenance = transforms.get('_provenance')
+    def _validate_image_warp_contract(
+        self, fov_id: int, transforms: dict[Any, Any]
+    ) -> None:
+        provenance = transforms.get("_provenance")
         if not isinstance(provenance, dict):
             raise ValueError(
                 f"FOV {fov_id} transform manifest is missing _provenance; image_warp extraction requires explicit runtime metadata"
             )
 
-        contract = provenance.get('release_contract')
+        contract = provenance.get("release_contract")
         if not isinstance(contract, dict):
             raise ValueError(
                 f"FOV {fov_id} transform manifest is missing release_contract; image_warp extraction requires explicit runtime metadata"
             )
 
-        release_gate = contract.get('release_gate')
+        release_gate = contract.get("release_gate")
         if not isinstance(release_gate, dict):
             raise ValueError(
                 f"FOV {fov_id} transform manifest is missing release_gate metadata; image_warp extraction cannot validate legality"
             )
 
-        status = release_gate.get('status')
-        if status != 'valid':
-            reasons = release_gate.get('reasons') or []
+        status = release_gate.get("status")
+        if status != "valid":
+            reasons = release_gate.get("reasons") or []
             raise ValueError(
                 f"FOV {fov_id} transform contract is not a valid image_warp Phase 1 RC artifact: status={status!r}, reasons={reasons}"
             )
@@ -459,7 +488,7 @@ class SignalMiner:
         transform_data: dict[str, Any] | RoundExtractionTransformPlan,
         transform_application_mode: str,
     ) -> None:
-        if transform_application_mode != 'image_warp':
+        if transform_application_mode != "image_warp":
             return
 
         if isinstance(transform_data, RoundExtractionTransformPlan):
@@ -467,13 +496,17 @@ class SignalMiner:
         else:
             data = transform_data
 
-        if isinstance(data.get('flow_2d'), np.ndarray):
+        if isinstance(data.get("flow_2d"), np.ndarray):
             raise ValueError(
                 f"Round {round_id} delivered flow_2d, but image_warp mainline only supports flow_3d"
             )
 
-        is_reference_round = bool(data.get('is_reference_round', False))
-        if data.get('flow_3d') is None and not is_reference_round:
+        is_reference_round = bool(data.get("is_reference_round", False))
+        if (
+            data.get("flow_3d") is None
+            and not is_reference_round
+            and not is_explicit_global_only_transform(data)
+        ):
             raise ValueError(
                 f"Round {round_id} is missing flow_3d. image_warp is the Phase 1 RC mainline and does not silently downgrade."
             )
@@ -496,7 +529,11 @@ class SignalMiner:
 
         if route.is_coordinate_mapping:
             if coordinate_mapping_sampling_plan is None:
-                with profiler.record("coordinate_or_warp_preparation", round_id=round_id, channel_id=channel_id):
+                with profiler.record(
+                    "coordinate_or_warp_preparation",
+                    round_id=round_id,
+                    channel_id=channel_id,
+                ):
                     sampling_plan = _build_coordinate_mapping_sampling_plan(
                         img_shape=tuple(img_vol.shape),
                         ref_coords=ref_coords,
@@ -506,12 +543,18 @@ class SignalMiner:
                     )
             else:
                 sampling_plan = coordinate_mapping_sampling_plan
-            with profiler.record("interpolation_or_sampling", round_id=round_id, channel_id=channel_id):
+            with profiler.record(
+                "interpolation_or_sampling", round_id=round_id, channel_id=channel_id
+            ):
                 return sampling_plan.sample(img_vol), None
 
         if route.is_image_warp:
             if image_warp_sampling_plan is None:
-                with profiler.record("coordinate_or_warp_preparation", round_id=round_id, channel_id=channel_id):
+                with profiler.record(
+                    "coordinate_or_warp_preparation",
+                    round_id=round_id,
+                    channel_id=channel_id,
+                ):
                     sampling_plan = _build_image_warp_sampling_plan(
                         img_shape=tuple(img_vol.shape),
                         ref_coords=ref_coords,
@@ -521,10 +564,14 @@ class SignalMiner:
                     )
             else:
                 sampling_plan = image_warp_sampling_plan
-            with profiler.record("interpolation_or_sampling", round_id=round_id, channel_id=channel_id):
+            with profiler.record(
+                "interpolation_or_sampling", round_id=round_id, channel_id=channel_id
+            ):
                 return sampling_plan.sample(img_vol), None
 
-        raise ValueError(f'Unsupported transform application mode: {route.transform_application_mode}')
+        raise ValueError(
+            f"Unsupported transform application mode: {route.transform_application_mode}"
+        )
 
     def _extract_matlab_intensities_for_channel(
         self,
@@ -543,13 +590,19 @@ class SignalMiner:
         backend = self._get_matlab_backend()
 
         if route.is_coordinate_mapping:
-            with profiler.record("coordinate_or_warp_preparation", round_id=round_id, channel_id=channel_id):
+            with profiler.record(
+                "coordinate_or_warp_preparation",
+                round_id=round_id,
+                channel_id=channel_id,
+            ):
                 target_coords = map_spot_coordinates(
                     ref_coords,
                     transform_data,
                     expected_field_semantics=expected_semantics,
                 )
-            with profiler.record("interpolation_or_sampling", round_id=round_id, channel_id=channel_id):
+            with profiler.record(
+                "interpolation_or_sampling", round_id=round_id, channel_id=channel_id
+            ):
                 result = backend.extract_intensities(
                     img_vol,
                     target_coords,
@@ -559,16 +612,22 @@ class SignalMiner:
                     box_size=box_size,
                     transform_application_mode=route.transform_application_mode,
                 )
-            return result['intensities'], result.get('backend_metadata')
+            return result["intensities"], result.get("backend_metadata")
 
         if route.is_image_warp:
-            with profiler.record("coordinate_or_warp_preparation", round_id=round_id, channel_id=channel_id):
+            with profiler.record(
+                "coordinate_or_warp_preparation",
+                round_id=round_id,
+                channel_id=channel_id,
+            ):
                 warped_volume = warp_volume_to_reference(
                     img_vol,
                     transform_data,
                     expected_field_semantics=expected_semantics,
                 )
-            with profiler.record("interpolation_or_sampling", round_id=round_id, channel_id=channel_id):
+            with profiler.record(
+                "interpolation_or_sampling", round_id=round_id, channel_id=channel_id
+            ):
                 result = backend.extract_intensities(
                     warped_volume,
                     ref_coords,
@@ -578,9 +637,11 @@ class SignalMiner:
                     box_size=box_size,
                     transform_application_mode=route.transform_application_mode,
                 )
-            return result['intensities'], result.get('backend_metadata')
+            return result["intensities"], result.get("backend_metadata")
 
-        raise ValueError(f'Unsupported transform application mode: {route.transform_application_mode}')
+        raise ValueError(
+            f"Unsupported transform application mode: {route.transform_application_mode}"
+        )
 
     def _extract_intensities_for_channel(
         self,
@@ -613,9 +674,7 @@ class SignalMiner:
                 f"got {transform_application_mode!r}, "
                 f"expected {resolved_route.transform_application_mode!r}"
             )
-            raise ValueError(
-                message
-            )
+            raise ValueError(message)
 
         _ = require_coords_within_transform_scope(
             ref_coords,
@@ -650,7 +709,9 @@ class SignalMiner:
                 profiler=profiler,
             )
 
-        raise ValueError(f"Unsupported extraction provider: {resolved_route.provider!r}")
+        raise ValueError(
+            f"Unsupported extraction provider: {resolved_route.provider!r}"
+        )
 
     def _require_persisted_spot_row_lineage(
         self,
@@ -682,8 +743,10 @@ class SignalMiner:
         effects explicit in the saved matrix instead of silently extrapolating
         deformation fields.
         """
-        print(f"[{'='*20} Mining FOV {fov_id} {'='*20}]")
-        profiler = _ExtractionHotPathProfiler(enabled=_extraction_profile_enabled(self.cfg))
+        print(f"[{'=' * 20} Mining FOV {fov_id} {'=' * 20}]")
+        profiler = _ExtractionHotPathProfiler(
+            enabled=_extraction_profile_enabled(self.cfg)
+        )
         base_dir = Path(self.cfg.pipeline.output.directory)
         paths = get_fov_output_structure(base_dir, fov_id)
         extraction_route = _resolve_extraction_route(self.cfg)
@@ -718,25 +781,29 @@ class SignalMiner:
             )
         with profiler.record("transform_manifest_load"):
             transforms = self._load_transforms(fov_id)
-        
-        ref_coords = spots_df[['z', 'y', 'x']].values.astype(np.float32)
+
+        ref_coords = spots_df[["z", "y", "x"]].values.astype(np.float32)
         n_spots = len(ref_coords)
 
         # Filters channels
         roles = self.cfg.dataset.channel_roles
         all_channels = sorted(list(roles.keys()))
-        channels = [c for c in all_channels if roles.get(c) == 'seq']
-        
+        channels = [c for c in all_channels if roles.get(c) == "seq"]
+
         print(f" [Miner] Channels to extract: {channels}")
-        
+
         rounds = sorted(list(self.cfg.dataset.round_structure.keys()))
         round_transform_plans: dict[int, RoundExtractionTransformPlan] = {}
         for r_id in rounds:
             if r_id not in transforms:
-                raise KeyError(f"Missing transform entry for round {r_id} in FOV {fov_id} transform manifest")
+                raise KeyError(
+                    f"Missing transform entry for round {r_id} in FOV {fov_id} transform manifest"
+                )
             transform_data = transforms[r_id]
             if not isinstance(transform_data, Mapping):
-                raise ValueError(f"FOV {fov_id} transform manifest round {r_id} must be a mapping")
+                raise ValueError(
+                    f"FOV {fov_id} transform manifest round {r_id} must be a mapping"
+                )
             round_transform_plans[r_id] = self._build_round_transform_plan(
                 fov_id,
                 r_id,
@@ -767,17 +834,26 @@ class SignalMiner:
         )
         intensity_matrix[...] = np.float32(0.0)
         intensity_matrix.flush()
-        
+
         # Box Size
         box_vals = self.cfg.pipeline.extraction.integration_box
-        box_size: tuple[int, int, int] = (int(box_vals[0]), int(box_vals[1]), int(box_vals[2]))
+        box_size: tuple[int, int, int] = (
+            int(box_vals[0]),
+            int(box_vals[1]),
+            int(box_vals[2]),
+        )
         backend_records: list[dict[str, Any]] = []
         scope_contract = self._validate_scope_contract(fov_id, transforms)
-        scope_metadata = self._resolve_scope_metadata(fov_id, round_transform_plans, scope_contract)
-        scope_transform = None if scope_metadata is None else {'_scope': scope_metadata}
+        scope_metadata = self._resolve_scope_metadata(
+            fov_id, round_transform_plans, scope_contract
+        )
+        scope_transform = None if scope_metadata is None else {"_scope": scope_metadata}
         in_scope_mask = coords_within_transform_scope(ref_coords, scope_transform)
         in_scope_coords = ref_coords[in_scope_mask]
-        if scope_metadata is not None and scope_metadata.get('coverage_mode') == 'tile_local':
+        if (
+            scope_metadata is not None
+            and scope_metadata.get("coverage_mode") == "tile_local"
+        ):
             in_scope_count = int(in_scope_mask.sum())
             if in_scope_count == 0:
                 raise ValueError(
@@ -794,13 +870,15 @@ class SignalMiner:
         # 优化点：外层循环是 Round，内层是 Channel。
         # 我们在这里引入 tqdm 显示总进度
         total_steps = len(rounds) * len(channels)
-        
+
         with tqdm(total=total_steps, desc="Extracting Signals") as pbar:
             for r_idx, r_id in enumerate(rounds):
                 # Pre-calculate coordinates for this round ONCE
                 transform_data = transforms[r_id]
                 if not isinstance(transform_data, Mapping):
-                    raise ValueError(f"FOV {fov_id} transform manifest round {r_id} must be a mapping")
+                    raise ValueError(
+                        f"FOV {fov_id} transform manifest round {r_id} must be a mapping"
+                    )
                 round_plan = self._build_round_transform_plan(
                     fov_id,
                     r_id,
@@ -808,19 +886,27 @@ class SignalMiner:
                     hydrate_flow_3d=True,
                     profiler=profiler,
                 )
-                self._validate_round_transform_for_mode(r_id, round_plan, transform_application_mode)
-                coordinate_mapping_sampling_plans: dict[tuple[int, int, int], _CoordinateMappingSamplingPlan] = {}
-                image_warp_sampling_plans: dict[tuple[int, int, int], _ImageWarpSamplingPlan] = {}
+                self._validate_round_transform_for_mode(
+                    r_id, round_plan, transform_application_mode
+                )
+                coordinate_mapping_sampling_plans: dict[
+                    tuple[int, int, int], _CoordinateMappingSamplingPlan
+                ] = {}
+                image_warp_sampling_plans: dict[
+                    tuple[int, int, int], _ImageWarpSamplingPlan
+                ] = {}
 
                 current_round_channels = self.cfg.dataset.round_structure[r_id]
                 round_profile_details = {
                     "provider": extraction_provider,
                     "transform_application_mode": transform_application_mode,
-                    "native_sampling_plan": bool(extraction_route.uses_native_sampling_plan),
+                    "native_sampling_plan": bool(
+                        extraction_route.uses_native_sampling_plan
+                    ),
                     "round_id": int(r_id),
                     "spot_count": int(len(in_scope_coords)),
                 }
-                
+
                 for c_idx, c_id in enumerate(channels):
                     if c_id not in current_round_channels:
                         pbar.update(1)
@@ -830,15 +916,21 @@ class SignalMiner:
                     # 确保是 clean data
                     with profiler.record("image_read", round_id=r_id, channel_id=c_id):
                         img_vol = self.loader.load_clean_image(fov_id, r_id, c_id)
-                    coordinate_mapping_sampling_plan: _CoordinateMappingSamplingPlan | None = None
+                    coordinate_mapping_sampling_plan: (
+                        _CoordinateMappingSamplingPlan | None
+                    ) = None
                     image_warp_sampling_plan: _ImageWarpSamplingPlan | None = None
                     if extraction_route.uses_native_sampling_plan:
                         image_shape = tuple(int(dim) for dim in img_vol.shape)
                         if len(image_shape) != 3:
-                            raise ValueError(f"img_vol must be 3D, got shape {img_vol.shape}")
+                            raise ValueError(
+                                f"img_vol must be 3D, got shape {img_vol.shape}"
+                            )
                         plan_key = (image_shape[0], image_shape[1], image_shape[2])
                         if extraction_route.is_coordinate_mapping:
-                            coordinate_mapping_sampling_plan = coordinate_mapping_sampling_plans.get(plan_key)
+                            coordinate_mapping_sampling_plan = (
+                                coordinate_mapping_sampling_plans.get(plan_key)
+                            )
                             if coordinate_mapping_sampling_plan is None:
                                 with profiler.record(
                                     "coordinate_or_warp_preparation",
@@ -855,7 +947,9 @@ class SignalMiner:
                                         box_size=box_size,
                                         expected_field_semantics=self._expected_field_semantics(),
                                     )
-                                coordinate_mapping_sampling_plans[plan_key] = coordinate_mapping_sampling_plan
+                                coordinate_mapping_sampling_plans[plan_key] = (
+                                    coordinate_mapping_sampling_plan
+                                )
                             elif profiler.enabled:
                                 with profiler.record(
                                     "coordinate_or_warp_preparation",
@@ -867,11 +961,15 @@ class SignalMiner:
                                 ):
                                     pass
                         elif extraction_route.is_image_warp:
-                            image_warp_sampling_plan = image_warp_sampling_plans.get(plan_key)
+                            image_warp_sampling_plan = image_warp_sampling_plans.get(
+                                plan_key
+                            )
                             if image_warp_sampling_plan is None:
                                 flow_profile_descriptor = (
                                     array_diagnostics_descriptor(
-                                        round_plan.legacy_transform_data().get("flow_3d"),
+                                        round_plan.legacy_transform_data().get(
+                                            "flow_3d"
+                                        ),
                                         role="extraction_image_warp_flow_3d",
                                     )
                                     if profiler.enabled
@@ -893,7 +991,9 @@ class SignalMiner:
                                         box_size=box_size,
                                         expected_field_semantics=self._expected_field_semantics(),
                                     )
-                                image_warp_sampling_plans[plan_key] = image_warp_sampling_plan
+                                image_warp_sampling_plans[plan_key] = (
+                                    image_warp_sampling_plan
+                                )
                             elif profiler.enabled:
                                 with profiler.record(
                                     "coordinate_or_warp_preparation",
@@ -921,10 +1021,10 @@ class SignalMiner:
                     )
                     if isinstance(backend_metadata, dict):
                         backend_records.append(backend_metadata)
-                    
+
                     intensity_matrix[in_scope_mask, r_idx, c_idx] = vals
-                    
-                    # 显式删除引用，帮助 GC 
+
+                    # 显式删除引用，帮助 GC
                     del img_vol
                     pbar.update(1)
 
@@ -940,7 +1040,9 @@ class SignalMiner:
             path=out_name,
             context="mining save",
         )
-        metadata_payload = build_intensity_matrix_metadata_payload(matrix_spec, spot_row_lineage=spot_row_lineage)
+        metadata_payload = build_intensity_matrix_metadata_payload(
+            matrix_spec, spot_row_lineage=spot_row_lineage
+        )
         persisted_spec = validate_intensity_matrix_metadata_payload(
             metadata_payload,
             fov_id=fov_id,
@@ -1037,20 +1139,32 @@ class SignalMiner:
                 for summary in [record.get("session_lifecycle_summary")]
                 if isinstance(summary, dict)
             ]
-            boundary_summary = summarize_matlab_boundary_traces(boundary_traces) if boundary_traces else None
-            persistence_ms = round((time.perf_counter() - persistence_started) * 1000.0, 3)
+            boundary_summary = (
+                summarize_matlab_boundary_traces(boundary_traces)
+                if boundary_traces
+                else None
+            )
+            persistence_ms = round(
+                (time.perf_counter() - persistence_started) * 1000.0, 3
+            )
             if boundary_summary is not None:
                 boundary_summary["fov_canonical_persistence_ms"] = persistence_ms
             write_backend_metadata(
                 paths["qc"] / f"extraction_backend_fov_{fov_id}.json",
                 {
                     "provider": extraction_provider,
-                    "matlab_stage_contract": get_matlab_stage_contract(self.cfg, "extraction"),
+                    "matlab_stage_contract": get_matlab_stage_contract(
+                        self.cfg, "extraction"
+                    ),
                     "fov_id": int(fov_id),
                     "transform_application_mode": transform_application_mode,
                     "records": backend_records,
                     "boundary_instrumentation_summary": boundary_summary,
-                    "session_lifecycle_summary": merge_matlab_session_lifecycle_summaries(session_summaries) if session_summaries else None,
+                    "session_lifecycle_summary": merge_matlab_session_lifecycle_summaries(
+                        session_summaries
+                    )
+                    if session_summaries
+                    else None,
                 },
             )
         self._last_extraction_profile = profiler.build_payload(fov_id=fov_id)
@@ -1059,8 +1173,10 @@ class SignalMiner:
                 paths["qc"] / f"extraction_hot_path_profile_fov_{fov_id}.json",
                 self._last_extraction_profile,
             )
-        print(f" [Miner] Saved extraction matrix to {out_name.name} | Shape: {intensity_matrix.shape}")
-        
+        print(
+            f" [Miner] Saved extraction matrix to {out_name.name} | Shape: {intensity_matrix.shape}"
+        )
+
         # 5. QC (Optional visualization code kept minimal here for speed)
         self._generate_qc(intensity_matrix, spots_df, rounds, channels, fov_id)
 
@@ -1069,17 +1185,19 @@ class SignalMiner:
         if not self.cfg.pipeline.qc_images_enabled():
             return
 
-        plot_spot_traces = import_module('pystar.visualization').plot_spot_traces
-            
+        plot_spot_traces = import_module("pystar.visualization").plot_spot_traces
+
         print(" [QC] Generating extraction QC plots...")
         base_dir = Path(self.cfg.pipeline.output.directory)
         paths = get_fov_output_structure(base_dir, fov_id)
         qc_dir = paths["qc"]
-            
+
         # Trace Plots
         n_spots = int(len(matrix))
         if n_spots == 0:
-            print(" [QC] No spots available for extraction trace QC; skipping trace plot and writing empty debug CSV")
+            print(
+                " [QC] No spots available for extraction trace QC; skipping trace plot and writing empty debug CSV"
+            )
             self._save_debug_csv(matrix, spots_df, rounds, channels, fov_id)
             return
 
@@ -1088,12 +1206,16 @@ class SignalMiner:
         random_count = min(5, n_spots)
         top_indices = np.argsort(total_intensity)[-top_count:]
         random_indices = np.random.choice(n_spots, random_count, replace=False)
-        selected_indices = np.unique(np.concatenate([top_indices, random_indices])).astype(np.int64, copy=False)
+        selected_indices = np.unique(
+            np.concatenate([top_indices, random_indices])
+        ).astype(np.int64, copy=False)
 
         plot_spot_traces(
-            matrix, selected_indices, 
-            rounds, channels,
-            output_path=qc_dir / f"spot_traces_fov_{fov_id}.png"
+            matrix,
+            selected_indices,
+            rounds,
+            channels,
+            output_path=qc_dir / f"spot_traces_fov_{fov_id}.png",
         )
         # Debug CSV
         self._save_debug_csv(matrix, spots_df, rounds, channels, fov_id)
@@ -1110,4 +1232,6 @@ class SignalMiner:
         final = pd.concat([df_debug, df_vals], axis=1)
         base_dir = Path(self.cfg.pipeline.output.directory)
         paths = get_fov_output_structure(base_dir, fov_id)
-        final.to_csv(paths["extraction"] / f"debug_intensities_fov_{fov_id}.csv", index=False)
+        final.to_csv(
+            paths["extraction"] / f"debug_intensities_fov_{fov_id}.csv", index=False
+        )
