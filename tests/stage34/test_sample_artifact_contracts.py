@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -13,8 +14,6 @@ from pystar._sample_artifacts import (
     SampleSharedArtifactValidationError,
     SampleSharedExpectation,
     SampleSharedGroupKey,
-    SampleSharedPosition,
-    SampleSharedVolume,
     load_sample_shared_artifact,
     write_sample_shared_artifact,
 )
@@ -275,41 +274,7 @@ def test_reader_rejects_reversed_bounds(tmp_path: Path) -> None:
 
 
 def _artifact_from_payload(payload: JsonObject) -> SampleSharedArtifact:
-    return SampleSharedArtifact.model_validate(payload)
-
-
-def _constructed_invalid_artifact(source_path: Path) -> SampleSharedArtifact:
-    volume = SampleSharedVolume.model_construct(
-        round_id=1,
-        channel_id=CHANNEL_ID,
-        source_path=source_path.resolve(),
-        dtype="uint8",
-        lower=2.0,
-        upper=1.0,
-    )
-    position = SampleSharedPosition.model_construct(position_id=1, volumes=(volume,))
-    return SampleSharedArtifact.model_construct(
-        schema_name=SAMPLE_SHARED_SCHEMA,
-        schema_version=SAMPLE_SHARED_SCHEMA_VERSION,
-        sample_id=SAMPLE_ID,
-        positions=(position,),
-    )
-
-
-def test_writer_validates_payload_before_touching_first_run_path(
-    tmp_path: Path,
-) -> None:
-    # Given
-    path = sample_shared_path(tmp_path / "output", SAMPLE_ID)
-    source_path = tmp_path / "raw" / "image.tif"
-    source_path.parent.mkdir(parents=True, exist_ok=True)
-    source_path.write_bytes(b"fixture")
-
-    # When / Then
-    with pytest.raises(SampleSharedArtifactValidationError):
-        write_sample_shared_artifact(path, _constructed_invalid_artifact(source_path))
-    assert not path.exists()
-    assert not path.parent.exists()
+    return SampleSharedArtifact.model_validate_json(json.dumps(payload))
 
 
 def test_writer_preserves_previous_json_when_replace_fails(

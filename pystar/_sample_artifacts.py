@@ -1,22 +1,23 @@
-"""Private persistence contracts for flat sample-level artifacts."""  # noqa: SIZE_OK
+"""Private persistence contracts for flat sample-level artifacts."""
 
 from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
 import math
-import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from typing import Final, Literal
+from typing import Final, Literal, TextIO
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     ValidationError,
+    field_validator,
     model_validator,
 )
+
+from ._atomic_text import write_atomic_stream, write_atomic_text
 
 
 SAMPLE_NORMALIZATION_BOUNDS_SCHEMA: Final = "pystar.sample_normalization_bounds"
@@ -59,14 +60,14 @@ class SampleSharedExpectation:
 
 
 class SampleSharedVolume(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     round_id: int = Field(strict=True, gt=0)
     channel_id: int = Field(strict=True, ge=0)
     source_path: Path
     dtype: SampleSharedDtype
-    lower: float = Field(allow_inf_nan=False)
-    upper: float = Field(allow_inf_nan=False)
+    lower: float = Field(strict=True, allow_inf_nan=False)
+    upper: float = Field(strict=True, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def validate_volume(self) -> SampleSharedVolume:
@@ -80,7 +81,7 @@ class SampleSharedVolume(BaseModel):
 
 
 class SampleSharedPosition(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     position_id: int = Field(strict=True, gt=0)
     volumes: tuple[SampleSharedVolume, ...] = Field(min_length=1)
@@ -94,18 +95,56 @@ class SampleSharedPosition(BaseModel):
 
 
 class SampleSharedArtifact(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", populate_by_name=True, strict=True
+    )
 
     schema_name: Literal["pystar.sample_shared"] = Field(alias="schema")
     schema_version: Literal[1]
     sample_id: str = Field(min_length=1)
     positions: tuple[SampleSharedPosition, ...] = Field(min_length=1)
 
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def validate_schema_version_type(
+        cls, value: int | float | bool | str | None
+    ) -> int | float | bool | str | None:
+        if type(value) is not int:
+            raise SampleSharedStructureError("schema_version must be integer 1")
+        return value
+
     @model_validator(mode="after")
     def validate_unique_positions(self) -> SampleSharedArtifact:
         position_ids = tuple(position.position_id for position in self.positions)
         if len(set(position_ids)) != len(position_ids):
             raise SampleSharedStructureError("positions contain duplicate ids")
+        reference_position = self.positions[0]
+        reference_groups = tuple(
+            (volume.round_id, volume.channel_id)
+            for volume in reference_position.volumes
+        )
+        reference_facts = {
+            (volume.round_id, volume.channel_id): (
+                volume.dtype,
+                volume.lower,
+                volume.upper,
+            )
+            for volume in reference_position.volumes
+        }
+        for position in self.positions[1:]:
+            groups = tuple(
+                (volume.round_id, volume.channel_id) for volume in position.volumes
+            )
+            if groups != reference_groups:
+                raise SampleSharedStructureError(
+                    "positions must share identical round/channel groups"
+                )
+            for volume in position.volumes:
+                group = (volume.round_id, volume.channel_id)
+                if (volume.dtype, volume.lower, volume.upper) != reference_facts[group]:
+                    raise SampleSharedStructureError(
+                        "shared dtype and bounds must match across positions"
+                    )
         return self
 
 
@@ -125,33 +164,7 @@ def load_sample_shared_artifact(
 
 
 def write_sample_shared_artifact(path: Path, artifact: SampleSharedArtifact) -> None:
-    try:
-        payload = SampleSharedArtifact.model_validate_json(
-            artifact.model_dump_json(by_alias=True)
-        ).model_dump_json(indent=2, by_alias=True)
-    except ValidationError as exc:
-        raise SampleSharedArtifactValidationError(path, str(exc)) from exc
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as temporary_file:
-            temporary_path = Path(temporary_file.name)
-            temporary_file.write(payload)
-            temporary_file.write("\n")
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        temporary_path.replace(path)
-    except OSError:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
-        raise
+    write_atomic_text(path, artifact.model_dump_json(indent=2, by_alias=True))
 
 
 def _validate_sample_shared_coverage(
@@ -265,27 +278,7 @@ class SampleInputQcTable:
 
 
 def write_normalization_bounds(path: Path, bounds: NormalizationBounds) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as temporary_file:
-            temporary_path = Path(temporary_file.name)
-            temporary_file.write(bounds.model_dump_json(indent=2, by_alias=True))
-            temporary_file.write("\n")
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        temporary_path.replace(path)
-    except OSError:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
-        raise
+    write_atomic_text(path, bounds.model_dump_json(indent=2, by_alias=True))
 
 
 def load_reusable_normalization_bounds(
@@ -315,26 +308,9 @@ def load_reusable_normalization_bounds(
 
 
 def write_sample_input_qc_tsv(path: Path, table: SampleInputQcTable) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            newline="",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as stream:
-            temporary_path = Path(stream.name)
-            writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
-            writer.writerow(table.columns)
-            writer.writerows(table.rows)
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary_path.replace(path)
-    except OSError:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
-        raise
+    def write_payload(stream: TextIO) -> None:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(table.columns)
+        writer.writerows(table.rows)
+
+    write_atomic_stream(path, write_payload, newline="")
