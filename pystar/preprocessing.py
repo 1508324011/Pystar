@@ -1,4 +1,6 @@
 # pystar/preprocessing.py
+from __future__ import annotations
+
 import numpy as np
 import tifffile
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
@@ -17,6 +19,14 @@ from skimage.util import img_as_ubyte
 from typing import Any, Callable, Mapping, Optional, Sequence, cast
 from numpy.typing import NDArray
 from .infrastructure import ExperimentConfig, PreprocessingStep
+from ._normalization import (
+    IntegerNormalizationError,
+    clip_percentile_normalize,
+    integer_histogram_percentile_bounds,
+)
+from ._sample_artifacts import NormalizationBounds
+from ._sample_calibration import SampleManifest
+from ._sample_preflight import SamplePreflightResult
 from .io import ImageLoader
 from .io import get_fov_output_structure
 from .matlab_preprocessing import (
@@ -24,7 +34,10 @@ from .matlab_preprocessing import (
     MATLABPreprocessingBackend,
     write_preprocessing_provenance,
 )
-from .matlab_engine_bootstrap import MatlabSharedSessionOwner, summarize_matlab_boundary_traces
+from .matlab_engine_bootstrap import (
+    MatlabSharedSessionOwner,
+    summarize_matlab_boundary_traces,
+)
 
 ImageArray = NDArray[Any]
 ProcessorParams = dict[str, Any]
@@ -40,6 +53,159 @@ NATIVE_PREPROCESSING_TIMING_SCHEMA_VERSION = 1
 class NativeVolumeKey:
     round_id: int
     channel_id: int
+
+
+@dataclass(frozen=True)
+class SampleRawPathBinding:
+    key: NativeVolumeKey
+    path: Path
+
+
+@dataclass(frozen=True)
+class SampleNormalizationBoundBinding:
+    key: NativeVolumeKey
+    dtype: str
+    lower: float
+    upper: float
+
+
+@dataclass(frozen=True)
+class SamplePreprocessingContext:
+    sample_id: str
+    position_id: int
+    raw_paths: tuple[SampleRawPathBinding, ...]
+    sample_bounds: tuple[SampleNormalizationBoundBinding, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "raw_paths", tuple(self.raw_paths))
+        object.__setattr__(self, "sample_bounds", tuple(self.sample_bounds))
+        if not self.sample_id:
+            raise IntegerNormalizationError(
+                "sample preprocessing context requires sample_id"
+            )
+        if self.position_id <= 0:
+            raise IntegerNormalizationError(
+                "sample preprocessing context requires positive position_id"
+            )
+        _reject_duplicate_context_keys(
+            tuple(binding.key for binding in self.raw_paths),
+            label="manifest raw path",
+        )
+        _reject_duplicate_context_keys(
+            tuple(binding.key for binding in self.sample_bounds),
+            label="sample normalization bound",
+        )
+
+    @classmethod
+    def from_sample_preflight(
+        cls,
+        preflight: SamplePreflightResult,
+        *,
+        position_id: int,
+    ) -> "SamplePreprocessingContext":
+        return cls.from_sample_artifacts(
+            sample_id=preflight.sample_id,
+            position_id=position_id,
+            manifest=preflight.manifest,
+            bounds=preflight.bounds,
+        )
+
+    @classmethod
+    def from_sample_artifacts(
+        cls,
+        *,
+        sample_id: str,
+        position_id: int,
+        manifest: SampleManifest,
+        bounds: Optional[NormalizationBounds] = None,
+    ) -> "SamplePreprocessingContext":
+        if manifest.sample_id != sample_id:
+            raise IntegerNormalizationError(
+                f"manifest sample_id {manifest.sample_id!r} does not match selected sample {sample_id!r}"
+            )
+        raw_paths: list[SampleRawPathBinding] = []
+        for volume in manifest.volumes:
+            if volume.position_id != position_id:
+                continue
+            if volume.sample_id != sample_id:
+                raise IntegerNormalizationError(
+                    f"manifest volume sample_id {volume.sample_id!r} does not match selected sample {sample_id!r}"
+                )
+            if volume.source_path is None:
+                raise IntegerNormalizationError(
+                    "manifest raw path is unresolved for "
+                    f"sample {sample_id!r} position {position_id} "
+                    f"round {int(volume.round_id)} channel {int(volume.channel_id)}"
+                )
+            raw_paths.append(
+                SampleRawPathBinding(
+                    key=NativeVolumeKey(
+                        round_id=int(volume.round_id),
+                        channel_id=int(volume.channel_id),
+                    ),
+                    path=Path(volume.source_path),
+                )
+            )
+        sample_bounds: list[SampleNormalizationBoundBinding] = []
+        if bounds is not None:
+            for group in bounds.groups:
+                sample_bounds.append(
+                    SampleNormalizationBoundBinding(
+                        key=NativeVolumeKey(
+                            round_id=int(group.key.round_id),
+                            channel_id=int(group.key.channel_id),
+                        ),
+                        dtype=str(group.dtype),
+                        lower=float(group.lower),
+                        upper=float(group.upper),
+                    )
+                )
+        return cls(
+            sample_id=sample_id,
+            position_id=position_id,
+            raw_paths=tuple(raw_paths),
+            sample_bounds=tuple(sample_bounds),
+        )
+
+    def raw_path_for(self, key: NativeVolumeKey) -> Path:
+        for binding in self.raw_paths:
+            if binding.key == key:
+                return binding.path
+        raise IntegerNormalizationError(
+            "manifest raw path is missing for "
+            f"sample {self.sample_id!r} position {self.position_id} "
+            f"round {key.round_id} channel {key.channel_id}"
+        )
+
+    def raw_path_overrides(self) -> Mapping[tuple[int, int, int], Path]:
+        return {
+            (
+                self.position_id,
+                binding.key.round_id,
+                binding.key.channel_id,
+            ): binding.path
+            for binding in self.raw_paths
+        }
+
+    def sample_bound_for(self, key: NativeVolumeKey) -> SampleNormalizationBoundBinding:
+        for binding in self.sample_bounds:
+            if binding.key == key:
+                return binding
+        raise IntegerNormalizationError(
+            "sample normalization bound is missing for "
+            f"sample {self.sample_id!r} position {self.position_id} "
+            f"round {key.round_id} channel {key.channel_id}"
+        )
+
+
+def _reject_duplicate_context_keys(
+    keys: tuple[NativeVolumeKey, ...], *, label: str
+) -> None:
+    if len(set(keys)) == len(keys):
+        return
+    raise IntegerNormalizationError(
+        f"duplicate {label} keys in sample preprocessing context"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +226,7 @@ class NativeVolumeWorkItem:
     intra_round_reference_key: NativeReferenceKey | None
     produces_inter_round_reference: bool
     produces_intra_round_reference: bool
+    raw_normalization_step: Optional[PreprocessingStep] = None
 
     @property
     def required_reference_keys(self) -> tuple[NativeReferenceKey, ...]:
@@ -99,19 +266,23 @@ class NativeOutputWriterWithPlanner:
     def planned_output_path(self, round_id: int, channel_id: int) -> Path:
         return self.output_path_for(round_id, channel_id)
 
+
 # ==============================================================================
 # 1. THE ATOMS
 # 所有的输入 img 保证是 Float32 [0.0, 1.0]
 # 所有的输出 img 保证是 Float32 [0.0, 1.0]
 # ==============================================================================
 
-def op_median_filter(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+
+def op_median_filter(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     中值滤波。
     OpenCV 的 medianBlur 在某些版本不支持 float32，
     所以这里有一个肮脏但在生产环境必要的类型转换。
     """
-    k = params.get('kernel_size', 3)
+    k = params.get("kernel_size", 3)
     # OpenCV 要求 kernel size 必须是大于1的奇数
     if k % 2 == 0:
         k += 1
@@ -139,18 +310,21 @@ def op_median_filter(img: ImageArray, params: ProcessorParams, ctx: ProcessorCon
     # 转回 float32
     return res_u8.astype(np.float32) / 255.0
 
-def op_gaussian_blur(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+
+def op_gaussian_blur(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     高斯模糊。
     OpenCV 的 GaussianBlur 是最快的实现。
     Input/Output: Float32 [0.0, 1.0]
     """
     # 获取 sigma，默认 1.0
-    sigma = params.get('sigma', 1.0)
-    
+    sigma = params.get("sigma", 1.0)
+
     # ksize=(0, 0) 告诉 OpenCV 根据 sigma 自动计算卷积核大小
     # 这是最安全的做法
-    
+
     if img.ndim == 3:
         # 3D Stack 必须切片处理，OpenCV 不支持 3D 卷积
         if img.shape[0] == 0:
@@ -169,54 +343,63 @@ def op_gaussian_blur(img: ImageArray, params: ProcessorParams, ctx: ProcessorCon
         # 2D 图像
         return _gaussian_blur_slice(img, sigma)
 
-def op_histogram_match(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+
+def op_histogram_match(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     直方图匹配。
     依赖 Engine 在 ctx 中注入正确的 'ref_image'。
     """
-    scope = params.get('scope', 'none')
+    scope = params.get("scope", "none")
     ref_img = None
 
     # 从上下文中获取参考图
-    if scope == 'inter_round':
-        ref_img = ctx.get('ref_round_image')
-    elif scope == 'intra_round':
-        ref_img = ctx.get('ref_channel_image')
-    
+    if scope == "inter_round":
+        ref_img = ctx.get("ref_round_image")
+    elif scope == "intra_round":
+        ref_img = ctx.get("ref_channel_image")
+
     if ref_img is None:
         # 如果没有参考图 (比如这是 R1 自身，或者配置写错了)，
         # 什么都不做，原样返回。不要抛错，因为第一张图本来就没有参考对象。
         return img
-    
+
     # skimage 的 match_histograms 支持 float 输入
     matched = exposure.match_histograms(img, ref_img)
     return matched.astype(np.float32, copy=False)
 
-def op_gamma_correction(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+
+def op_gamma_correction(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     非线性亮度调整。
     Gamma < 1.0 提亮暗部 (常用 0.5 - 0.7)。
     Gamma > 1.0 压暗暗部。
     """
-    gamma = params.get('gamma', 1.0)
+    gamma = params.get("gamma", 1.0)
     if gamma == 1.0:
         return img
-    
+
     # 假设输入已经是 float32 [0, 1]，直接幂运算
     # 为了防止负值导致 NaN (虽然理论上不该有负值)，加个绝对值或 clip
     safe_img = np.maximum(img, 0)
     return np.power(safe_img, gamma)
 
-def op_difference_of_gaussians(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+
+def op_difference_of_gaussians(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     DoG 滤波器：带通滤波，增强特定尺寸的斑点。
     Img_DoG = Gaussian(Small_Sigma) - Gaussian(Large_Sigma)
     """
     # 模拟 RNA 点的大小 (像素)
-    spot_sigma = params.get('spot_sigma', 1.0) 
+    spot_sigma = params.get("spot_sigma", 1.0)
     # 模拟背景的大小 (通常是点的 3-5 倍)
-    bg_sigma = params.get('bg_sigma', 5.0)
-    
+    bg_sigma = params.get("bg_sigma", 5.0)
+
     if img.ndim == 3:
         if img.shape[0] == 0:
             _raise_empty_stack_like_np_stack()
@@ -229,7 +412,9 @@ def op_difference_of_gaussians(img: ImageArray, params: ProcessorParams, ctx: Pr
             bg_sigma,
             cast(ImageArray, scratch),
         )
-        _subtract_and_clip_nonnegative(cast(ImageArray, res[0]), cast(ImageArray, scratch))
+        _subtract_and_clip_nonnegative(
+            cast(ImageArray, res[0]), cast(ImageArray, scratch)
+        )
         for z_index in range(1, img.shape[0]):
             _ = _gaussian_blur_slice_into(
                 cast(ImageArray, img[z_index]),
@@ -241,12 +426,14 @@ def op_difference_of_gaussians(img: ImageArray, params: ProcessorParams, ctx: Pr
                 bg_sigma,
                 cast(ImageArray, scratch),
             )
-            _subtract_and_clip_nonnegative(cast(ImageArray, res[z_index]), cast(ImageArray, scratch))
+            _subtract_and_clip_nonnegative(
+                cast(ImageArray, res[z_index]), cast(ImageArray, scratch)
+            )
         return cast(ImageArray, res)
     else:
         g_small = _gaussian_blur_slice(img, spot_sigma)
         g_large = _gaussian_blur_slice(img, bg_sigma)
-        
+
     # DoG 结果可能为负 (原来的背景区域)，这里我们将负值截断为 0
     # 因为在荧光图像中，负信号没有物理意义
     diff = g_small - g_large
@@ -257,7 +444,9 @@ def _raise_empty_stack_like_np_stack() -> None:
     raise ValueError("need at least one array to stack")
 
 
-def _validate_cv2_dst_result(result: Any, dst: ImageArray, *, operation: str) -> ImageArray:
+def _validate_cv2_dst_result(
+    result: Any, dst: ImageArray, *, operation: str
+) -> ImageArray:
     result_array = np.asarray(result)
     if result_array.shape != dst.shape or result_array.dtype != dst.dtype:
         raise ValueError(
@@ -274,7 +463,9 @@ def _median_blur_slice(slice_u8: ImageArray, kernel_size: int) -> ImageArray:
     return cast(ImageArray, blurred)
 
 
-def _median_blur_slice_into(slice_u8: ImageArray, kernel_size: int, dst: ImageArray) -> ImageArray:
+def _median_blur_slice_into(
+    slice_u8: ImageArray, kernel_size: int, dst: ImageArray
+) -> ImageArray:
     contiguous_slice = np.ascontiguousarray(slice_u8)
     result = cv2.medianBlur(cast(Any, contiguous_slice), kernel_size, dst=dst)
     return _validate_cv2_dst_result(result, dst, operation="medianBlur")
@@ -285,7 +476,9 @@ def _gaussian_blur_slice(slice_2d: ImageArray, sigma: float) -> ImageArray:
     return cast(ImageArray, blurred)
 
 
-def _gaussian_blur_slice_into(slice_2d: ImageArray, sigma: float, dst: ImageArray) -> ImageArray:
+def _gaussian_blur_slice_into(
+    slice_2d: ImageArray, sigma: float, dst: ImageArray
+) -> ImageArray:
     result = cv2.GaussianBlur(slice_2d, (0, 0), sigmaX=sigma, sigmaY=sigma, dst=dst)
     return _validate_cv2_dst_result(result, dst, operation="GaussianBlur")
 
@@ -294,28 +487,57 @@ def _subtract_and_clip_nonnegative(value: ImageArray, baseline: ImageArray) -> N
     _ = np.subtract(value, baseline, out=value)
     _ = np.maximum(value, 0, out=value)
 
-def op_clip_percentile(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+
+def op_clip_percentile(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     鲁棒截断：忽略极值点。
     """
-    min_p = params.get('min_percentile', 0.1) # 底部 0.1% 视为 0 (去底噪)
-    max_p = params.get('max_percentile', 99.9) # 顶部 0.1% 视为 1 (去热点)
-    
+    min_p = params.get("min_percentile", 0.1)  # 底部 0.1% 视为 0 (去底噪)
+    max_p = params.get("max_percentile", 99.9)  # 顶部 0.1% 视为 1 (去热点)
+
     # 计算分位点
     # 注意：对 3D 图像基于 Volume 全局计算更稳定，不容易造成层间闪烁。
     vmin, vmax = np.percentile(img, (min_p, max_p))
-    
+
     # 截断
     return np.clip(img, vmin, vmax)
 
-def op_clahe(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+
+def op_clip_percentile_normalize(
+    img: ImageArray,
+    params: ProcessorParams,
+    ctx: ProcessorContext,
+) -> ImageArray:
+    scope = params.get("scope")
+    if scope == "sample":
+        raise IntegerNormalizationError(
+            "sample scope requires scheduler-provided bounds; no fallback is allowed"
+        )
+    if scope != "position":
+        raise IntegerNormalizationError("scope must be position or sample")
+
+    lower, upper = integer_histogram_percentile_bounds(
+        img,
+        min_percentile=params.get("min_percentile"),
+        max_percentile=params.get("max_percentile"),
+    )
+    return clip_percentile_normalize(img, lower=lower, upper=upper)
+
+
+def op_clahe(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     CLAHE (Contrast Limited Adaptive Histogram Equalization)
     """
-    clip = params.get('clip_limit', 0.01)
-    nbins = params.get('nbins', 256)
+    clip = params.get("clip_limit", 0.01)
+    nbins = params.get("nbins", 256)
     # equalize_adapthist 完美支持 float，且输出也是 float
-    return exposure.equalize_adapthist(img, clip_limit=clip, nbins=nbins).astype(np.float32)
+    return exposure.equalize_adapthist(img, clip_limit=clip, nbins=nbins).astype(
+        np.float32
+    )
 
 
 @lru_cache(maxsize=32)
@@ -338,7 +560,7 @@ def _morpho_reconstruction_contrast_slice(
 
     # 在小图上做侵蚀和重建
     marker_s = morphology.erosion(slice_small, selem_small)
-    bg_rec_s = morphology.reconstruction(marker_s, slice_small, method='dilation')
+    bg_rec_s = morphology.reconstruction(marker_s, slice_small, method="dilation")
 
     # 放大背景
     bg_full = resize(bg_rec_s, (h, w), order=1, preserve_range=True)
@@ -363,9 +585,13 @@ def _morpho_reconstruction_contrast_slice(
                 + f"{w_th.shape}/{w_th.dtype} and {b_th.shape}/{b_th.dtype}"
             )
         if np.may_share_memory(w_th, slice_2d) or np.may_share_memory(b_th, slice_2d):
-            raise ValueError("morpho_reconstruction_contrast scratch buffers must not alias input slices")
+            raise ValueError(
+                "morpho_reconstruction_contrast scratch buffers must not alias input slices"
+            )
         if np.may_share_memory(w_th, b_th):
-            raise ValueError("morpho_reconstruction_contrast scratch buffers must not alias each other")
+            raise ValueError(
+                "morpho_reconstruction_contrast scratch buffers must not alias each other"
+            )
 
     morphology.white_tophat(diff, selem_full, out=w_th)
     morphology.black_tophat(diff, selem_full, out=b_th)
@@ -396,7 +622,9 @@ def _morpho_reconstruction_contrast_scratch(
 
 def _morpho_reconstruction_contrast_workers(params: ProcessorParams) -> int:
     raw_workers = params.get("workers", 1)
-    if isinstance(raw_workers, (bool, np.bool_)) or not isinstance(raw_workers, (int, np.integer)):
+    if isinstance(raw_workers, (bool, np.bool_)) or not isinstance(
+        raw_workers, (int, np.integer)
+    ):
         raise ValueError(
             "morpho_reconstruction_contrast workers must be a positive integer; "
             + f"got {raw_workers!r}"
@@ -434,18 +662,21 @@ def _morpho_reconstruction_contrast_parallel_slice(
     )
     return z_index, result
 
-def op_morpho_reconstruction_contrast(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+
+def op_morpho_reconstruction_contrast(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     复杂的背景扣除逻辑：Morphological Reconstruction + TopHat。
-    
+
     Logic:
     1. Marker = Erode(Img)
     2. Background = Reconstruction(Marker, Mask=Img)只在下采样空间计算
     3. W-TopHat-Rec = Img - Background
     4. Enhanced = W-TopHat-Rec + WhiteTopHat(W-TopHat-Rec) - BlackTopHat(W-TopHat-Rec)
     """
-    rad = float(params.get('radius', 10))
-    downsample = float(params.get('downsample_factor', 0.25))
+    rad = float(params.get("radius", 10))
+    downsample = float(params.get("downsample_factor", 0.25))
 
     if downsample <= 0:
         raise ValueError(
@@ -458,15 +689,17 @@ def op_morpho_reconstruction_contrast(img: ImageArray, params: ProcessorParams, 
         )
 
     rad_small = max(1, int(rad * downsample))
-    selem_full = _morphology_disk(rad)     # 大图用的核
-    selem_small = _morphology_disk(rad_small) # 小图用的核
+    selem_full = _morphology_disk(rad)  # 大图用的核
+    selem_small = _morphology_disk(rad_small)  # 小图用的核
 
     h, w = img.shape[-2:]
     small_shape = (max(1, int(h * downsample)), max(1, int(w * downsample)))
 
     if img.ndim == 3:
         if img.shape[0] == 0:
-            raise ValueError("morpho_reconstruction_contrast expects a non-empty 3D stack")
+            raise ValueError(
+                "morpho_reconstruction_contrast expects a non-empty 3D stack"
+            )
         workers = _morpho_reconstruction_contrast_workers(params)
         first_slice = _morpho_reconstruction_contrast_slice(
             cast(ImageArray, img[0]),
@@ -524,19 +757,24 @@ def op_morpho_reconstruction_contrast(img: ImageArray, params: ProcessorParams, 
     return np.clip(res, 0, 1, out=res).astype(np.float32, copy=False)
 
 
-def op_min_max_normalize(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+def op_min_max_normalize(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """
     线性拉伸，确保数据占满 [0, 1] 区间。
     """
     mn, mx = img.min(), img.max()
-    if mx - mn < 1e-9: # 避免除以 0
+    if mx - mn < 1e-9:  # 避免除以 0
         return np.zeros_like(img)
     return (img - mn) / (mx - mn)
+
 
 # ==============================================================================
 # 2. THE REGISTRY (映射表)
 # ==============================================================================
-def op_noop(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> ImageArray:
+def op_noop(
+    img: ImageArray, params: ProcessorParams, ctx: ProcessorContext
+) -> ImageArray:
     """Return the input image unchanged.
 
     This null operation is useful when a config needs an explicit placeholder
@@ -548,15 +786,16 @@ def op_noop(img: ImageArray, params: ProcessorParams, ctx: ProcessorContext) -> 
 
 PROCESSOR_MAP: dict[str, ProcessorFunc] = {
     "median_filter": op_median_filter,
-    "gaussian_blur": op_gaussian_blur, 
+    "gaussian_blur": op_gaussian_blur,
     "histogram_match": op_histogram_match,
     "gamma_correction": op_gamma_correction,
     "difference_of_gaussians": op_difference_of_gaussians,
     "clip_percentile": op_clip_percentile,
+    "clip_percentile_normalize": op_clip_percentile_normalize,
     "clahe": op_clahe,
     "morpho_reconstruction_contrast": op_morpho_reconstruction_contrast,
     "min_max_normalize": op_min_max_normalize,
-    "none": op_noop, # Null Object Pattern
+    "none": op_noop,  # Null Object Pattern
 }
 
 
@@ -621,14 +860,18 @@ def _build_native_preprocessing_timing_payload(
         for step_record in volume["calibration_steps"]:
             duration_ms = float(step_record["duration_ms"])
             calibration_total += duration_ms
-            method_durations.setdefault(str(step_record["method"]), []).append(duration_ms)
+            method_durations.setdefault(str(step_record["method"]), []).append(
+                duration_ms
+            )
         phase_durations["calibration_steps"].append(round(calibration_total, 3))
 
         extraction_total = 0.0
         for step_record in volume["extraction_steps"]:
             duration_ms = float(step_record["duration_ms"])
             extraction_total += duration_ms
-            method_durations.setdefault(str(step_record["method"]), []).append(duration_ms)
+            method_durations.setdefault(str(step_record["method"]), []).append(
+                duration_ms
+            )
         phase_durations["extraction_steps"].append(round(extraction_total, 3))
 
     by_method = {
@@ -657,9 +900,11 @@ def _build_native_preprocessing_timing_payload(
         payload["segment_index"] = int(segment_index)
     return payload
 
+
 # ==============================================================================
 # 3. THE ENGINE
 # ==============================================================================
+
 
 class DataSanitizer:
     """Create canonical cleaned image volumes from raw microscope TIFFs.
@@ -676,10 +921,16 @@ class DataSanitizer:
     switching is explicit provenance, not fallback behavior.
     """
 
-    def __init__(self, config: ExperimentConfig, matlab_session_owner: Optional[MatlabSharedSessionOwner] = None):
+    def __init__(
+        self,
+        config: ExperimentConfig,
+        matlab_session_owner: Optional[MatlabSharedSessionOwner] = None,
+        preprocessing_context: Optional[SamplePreprocessingContext] = None,
+    ):
         self.cfg = config
         self.loader = ImageLoader(config)
         self._matlab_session_owner = matlab_session_owner
+        self._preprocessing_context = preprocessing_context
         self._matlab_backend: Optional[MATLABPreprocessingBackend] = None
 
     def close(self) -> None:
@@ -726,7 +977,9 @@ class DataSanitizer:
             "input_contract": {
                 "raw_data_path": str(self.cfg.dataset.raw_data_path),
                 "filename_pattern": self.cfg.dataset.filename_pattern,
-                "target_rounds": list(target_rounds) if target_rounds is not None else None,
+                "target_rounds": list(target_rounds)
+                if target_rounds is not None
+                else None,
                 "rounds_processed": rounds_processed,
             },
             "pipeline_split": {
@@ -776,9 +1029,15 @@ class DataSanitizer:
             for trace in [record.get("boundary_instrumentation")]
             if isinstance(trace, dict)
         ]
-        boundary_summary = summarize_matlab_boundary_traces(boundary_traces) if boundary_traces else None
+        boundary_summary = (
+            summarize_matlab_boundary_traces(boundary_traces)
+            if boundary_traces
+            else None
+        )
         if boundary_summary is not None and canonical_copy_ms > 0:
-            boundary_summary["provider_dispatch_canonical_copy_ms"] = round(float(canonical_copy_ms), 3)
+            boundary_summary["provider_dispatch_canonical_copy_ms"] = round(
+                float(canonical_copy_ms), 3
+            )
 
         provenance = {
             "version": PREPROCESSING_PROVENANCE_VERSION,
@@ -793,7 +1052,9 @@ class DataSanitizer:
             "input_contract": {
                 "raw_data_path": str(self.cfg.dataset.raw_data_path),
                 "filename_pattern": self.cfg.dataset.filename_pattern,
-                "target_rounds": list(target_rounds) if target_rounds is not None else None,
+                "target_rounds": list(target_rounds)
+                if target_rounds is not None
+                else None,
                 "rounds_processed": rounds_processed,
             },
             "raw_sequence": [
@@ -812,7 +1073,9 @@ class DataSanitizer:
             provenance["boundary_instrumentation_summary"] = boundary_summary
         return provenance
 
-    def _resolve_rounds_to_process(self, target_rounds: Optional[list[int]]) -> list[int]:
+    def _resolve_rounds_to_process(
+        self, target_rounds: Optional[list[int]]
+    ) -> list[int]:
         all_config_rounds = sorted(self.cfg.dataset.round_structure.keys())
         if target_rounds is None:
             return all_config_rounds
@@ -832,7 +1095,9 @@ class DataSanitizer:
                 final_queue.append(round_id)
         return final_queue
 
-    def _sequence_segments(self, sequence: list[PreprocessingStep]) -> list[tuple[str, list[PreprocessingStep]]]:
+    def _sequence_segments(
+        self, sequence: list[PreprocessingStep]
+    ) -> list[tuple[str, list[PreprocessingStep]]]:
         segments: list[tuple[str, list[PreprocessingStep]]] = []
         if not sequence:
             return segments
@@ -870,19 +1135,32 @@ class DataSanitizer:
             formatted = formatted.replace("*", f"clean_fov_{fov_id}_round_{round_id}")
         return Path(formatted)
 
-    def _save_stage_clean(self, img: ImageArray, stage_root: Path, fov_id: int, round_id: int, channel_id: int) -> Path:
+    def _save_stage_clean(
+        self,
+        img: ImageArray,
+        stage_root: Path,
+        fov_id: int,
+        round_id: int,
+        channel_id: int,
+    ) -> Path:
         rel_path = self._stage_relative_path(fov_id, round_id, channel_id)
         output_path = stage_root / rel_path
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        tifffile.imwrite(output_path, img, compression='zlib')
+        tifffile.imwrite(output_path, img, compression="zlib")
         return output_path
 
-    def _make_stage_output_writer(self, output_root: Path, fov_id: int) -> NativeOutputWriter:
+    def _make_stage_output_writer(
+        self, output_root: Path, fov_id: int
+    ) -> NativeOutputWriter:
         def write(img: ImageArray, round_id: int, channel_id: int) -> Path:
-            return self._save_stage_clean(img, output_root, fov_id, round_id, channel_id)
+            return self._save_stage_clean(
+                img, output_root, fov_id, round_id, channel_id
+            )
 
         def planned_output_path(round_id: int, channel_id: int) -> Path:
-            return output_root / self._stage_relative_path(fov_id, int(round_id), int(channel_id))
+            return output_root / self._stage_relative_path(
+                fov_id, int(round_id), int(channel_id)
+            )
 
         return NativeOutputWriterWithPlanner(
             write=write,
@@ -916,15 +1194,19 @@ class DataSanitizer:
             seq_channels = sorted(
                 channel_id
                 for channel_id in self.cfg.dataset.round_structure[round_id]
-                if roles.get(channel_id) == 'seq'
+                if roles.get(channel_id) == "seq"
             )
             for channel_id in seq_channels:
-                source_path = flat_output_dir / self._flat_clean_filename(fov_id, round_id, channel_id)
+                source_path = flat_output_dir / self._flat_clean_filename(
+                    fov_id, round_id, channel_id
+                )
                 if not source_path.exists():
                     raise FileNotFoundError(
                         f"Expected MATLAB preprocessing output is missing: {source_path}"
                     )
-                destination_path = stage_root / self._stage_relative_path(fov_id, round_id, channel_id)
+                destination_path = stage_root / self._stage_relative_path(
+                    fov_id, round_id, channel_id
+                )
                 destination_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source_path, destination_path)
 
@@ -941,7 +1223,7 @@ class DataSanitizer:
             seq_channels = sorted(
                 channel_id
                 for channel_id in self.cfg.dataset.round_structure[round_id]
-                if roles.get(channel_id) == 'seq'
+                if roles.get(channel_id) == "seq"
             )
             for channel_id in seq_channels:
                 stage_path = loader._get_path(fov_id, round_id, channel_id)
@@ -954,13 +1236,16 @@ class DataSanitizer:
     def get_clean_path(self, fov_id: int, round_id: int, channel_id: int) -> Path:
         base_dir = self._base_output_dir()
         paths = get_fov_output_structure(base_dir, fov_id)
-        return paths['cleaned'] / self._flat_clean_filename(fov_id, round_id, channel_id)
+        return paths["cleaned"] / self._flat_clean_filename(
+            fov_id, round_id, channel_id
+        )
 
     def _run_pipeline_with_timing(
         self,
         img_vol: ImageArray,
         pipeline_seq: list[PreprocessingStep],
         context: ProcessorContext,
+        start_index: int = 0,
     ) -> tuple[ImageArray, list[dict[str, Any]]]:
         if img_vol.dtype != np.float32:
             max_val = 255.0 if img_vol.dtype == np.uint8 else 65535.0
@@ -972,7 +1257,7 @@ class DataSanitizer:
             current_data = img_vol
 
         step_timings: list[dict[str, Any]] = []
-        for step_index, step in enumerate(pipeline_seq):
+        for step_index, step in enumerate(pipeline_seq, start=start_index):
             func = PROCESSOR_MAP.get(step.method)
             if func:
                 step_started = time.perf_counter()
@@ -992,8 +1277,12 @@ class DataSanitizer:
         if not sequence:
             return 1
 
-        raw_workers = getattr(self.cfg.pipeline.preprocessing, "native_volume_workers", 1)
-        if isinstance(raw_workers, (bool, np.bool_)) or not isinstance(raw_workers, (int, np.integer)):
+        raw_workers = getattr(
+            self.cfg.pipeline.preprocessing, "native_volume_workers", 1
+        )
+        if isinstance(raw_workers, (bool, np.bool_)) or not isinstance(
+            raw_workers, (int, np.integer)
+        ):
             raise ValueError(
                 "pipeline.preprocessing.native_volume_workers must be a positive integer; "
                 + f"got {raw_workers!r}"
@@ -1026,7 +1315,8 @@ class DataSanitizer:
         scope: str,
     ) -> bool:
         return any(
-            step.method == "histogram_match" and step.params.get("scope", "none") == scope
+            step.method == "histogram_match"
+            and step.params.get("scope", "none") == scope
             for step in steps
         )
 
@@ -1040,12 +1330,29 @@ class DataSanitizer:
         final_queue: Sequence[int],
         output_writer: NativeOutputWriter,
         worker_count: int,
+        raw_normalization_step: Optional[PreprocessingStep] = None,
+        preprocessing_context: Optional[SamplePreprocessingContext] = None,
     ) -> NativePreprocessingPlan:
         if worker_count <= 0:
             raise ValueError(
                 "pipeline.preprocessing.native_volume_workers must be a positive integer; "
                 + f"got {worker_count!r}"
             )
+
+        if raw_normalization_step is not None:
+            scope = raw_normalization_step.params.get("scope")
+            if scope == "sample" and preprocessing_context is None:
+                raise IntegerNormalizationError(
+                    "sample scope requires scheduler preprocessing context; no position fallback is allowed"
+                )
+            if (
+                preprocessing_context is not None
+                and preprocessing_context.position_id != int(fov_id)
+            ):
+                raise IntegerNormalizationError(
+                    "sample preprocessing context position "
+                    f"{preprocessing_context.position_id} does not match FOV {int(fov_id)}"
+                )
 
         roles = self.cfg.dataset.channel_roles
         items: list[NativeVolumeWorkItem] = []
@@ -1057,16 +1364,28 @@ class DataSanitizer:
         reference_round_id = 1
         order_index = 0
         all_steps = tuple(calibration_steps) + tuple(extraction_steps)
-        needs_inter_round_reference = self._native_sequence_uses_histogram_scope(all_steps, "inter_round")
-        needs_intra_round_reference = self._native_sequence_uses_histogram_scope(all_steps, "intra_round")
+        needs_inter_round_reference = self._native_sequence_uses_histogram_scope(
+            all_steps, "inter_round"
+        )
+        needs_intra_round_reference = self._native_sequence_uses_histogram_scope(
+            all_steps, "intra_round"
+        )
         available_volume_keys: set[NativeVolumeKey] = set()
         round_seq_channels: dict[int, list[int]] = {}
         for round_id in final_queue:
             channels_in_round = self.cfg.dataset.round_structure[round_id]
-            seq_channels = sorted(channel_id for channel_id in channels_in_round if roles.get(channel_id) == 'seq')
-            round_seq_channels[int(round_id)] = [int(channel_id) for channel_id in seq_channels]
+            seq_channels = sorted(
+                channel_id
+                for channel_id in channels_in_round
+                if roles.get(channel_id) == "seq"
+            )
+            round_seq_channels[int(round_id)] = [
+                int(channel_id) for channel_id in seq_channels
+            ]
             for channel_id in seq_channels:
-                available_volume_keys.add(NativeVolumeKey(round_id=int(round_id), channel_id=int(channel_id)))
+                available_volume_keys.add(
+                    NativeVolumeKey(round_id=int(round_id), channel_id=int(channel_id))
+                )
 
         for round_id in final_queue:
             seq_channels = round_seq_channels[int(round_id)]
@@ -1074,7 +1393,9 @@ class DataSanitizer:
                 continue
             first_channel_id = int(seq_channels[0])
             for channel_id in seq_channels:
-                key = NativeVolumeKey(round_id=int(round_id), channel_id=int(channel_id))
+                key = NativeVolumeKey(
+                    round_id=int(round_id), channel_id=int(channel_id)
+                )
                 if key in seen_volume_keys:
                     duplicate_volume_keys.append(key)
                 else:
@@ -1085,17 +1406,27 @@ class DataSanitizer:
                         round_id=reference_round_id,
                         channel_id=int(channel_id),
                     )
-                    if worker_count > 1 or reference_volume_key in available_volume_keys:
+                    if (
+                        worker_count > 1
+                        or reference_volume_key in available_volume_keys
+                    ):
                         inter_key = NativeReferenceKey(
                             role="inter_round",
                             volume_key=reference_volume_key,
                         )
-                intra_key = None if (not needs_intra_round_reference or channel_id == first_channel_id) else NativeReferenceKey(
-                    role="intra_round",
-                    volume_key=NativeVolumeKey(
-                        round_id=int(round_id),
-                        channel_id=first_channel_id,
-                    ),
+                intra_key = (
+                    None
+                    if (
+                        not needs_intra_round_reference
+                        or channel_id == first_channel_id
+                    )
+                    else NativeReferenceKey(
+                        role="intra_round",
+                        volume_key=NativeVolumeKey(
+                            round_id=int(round_id),
+                            channel_id=first_channel_id,
+                        ),
+                    )
                 )
                 planned_output_path = self._planned_native_output_path(
                     output_writer,
@@ -1107,21 +1438,36 @@ class DataSanitizer:
                 else:
                     previous_key = seen_output_paths.get(planned_output_path)
                     if previous_key is not None:
-                        duplicate_output_paths.append((planned_output_path, previous_key, key))
+                        duplicate_output_paths.append(
+                            (planned_output_path, previous_key, key)
+                        )
                     else:
                         seen_output_paths[planned_output_path] = key
+                if (
+                    raw_normalization_step is not None
+                    and preprocessing_context is not None
+                ):
+                    input_path = preprocessing_context.raw_path_for(key)
+                else:
+                    input_path = loader._get_path(
+                        fov_id, int(round_id), int(channel_id)
+                    )
+
                 items.append(
                     NativeVolumeWorkItem(
                         order_index=order_index,
                         key=key,
-                        input_path=loader._get_path(fov_id, int(round_id), int(channel_id)),
+                        input_path=input_path,
                         planned_output_path=planned_output_path,
                         calibration_steps=tuple(calibration_steps),
                         extraction_steps=tuple(extraction_steps),
                         inter_round_reference_key=inter_key,
                         intra_round_reference_key=intra_key,
-                        produces_inter_round_reference=needs_inter_round_reference and round_id == reference_round_id,
-                        produces_intra_round_reference=needs_intra_round_reference and channel_id == first_channel_id,
+                        produces_inter_round_reference=needs_inter_round_reference
+                        and round_id == reference_round_id,
+                        produces_intra_round_reference=needs_intra_round_reference
+                        and channel_id == first_channel_id,
+                        raw_normalization_step=raw_normalization_step,
                     )
                 )
                 order_index += 1
@@ -1187,7 +1533,11 @@ class DataSanitizer:
         load_ms: float,
         volume_started: float,
     ) -> NativeVolumeRunResult:
-        missing = [reference_key for reference_key in item.required_reference_keys if reference_key not in reference_images]
+        missing = [
+            reference_key
+            for reference_key in item.required_reference_keys
+            if reference_key not in reference_images
+        ]
         if missing:
             raise ValueError(
                 "Native preprocessing volume scheduled before required references were materialized: "
@@ -1199,21 +1549,39 @@ class DataSanitizer:
             )
 
         ctx = {
-            'ref_round_image': None
+            "ref_round_image": None
             if item.inter_round_reference_key is None
             else reference_images[item.inter_round_reference_key],
-            'ref_channel_image': None
+            "ref_channel_image": None
             if item.intra_round_reference_key is None
             else reference_images[item.intra_round_reference_key],
         }
 
-        img_calibrated, calibration_timings = self._run_pipeline_with_timing(
+        normalized_raw, raw_normalization_timings = self._apply_raw_integer_normalizer(
+            item,
             raw_vol,
-            list(item.calibration_steps),
-            ctx,
         )
-        inter_round_reference_image = img_calibrated.copy() if item.produces_inter_round_reference else None
-        intra_round_reference_image = img_calibrated.copy() if item.produces_intra_round_reference else None
+        if item.raw_normalization_step is None:
+            img_calibrated, calibration_timings = self._run_pipeline_with_timing(
+                normalized_raw,
+                list(item.calibration_steps),
+                ctx,
+            )
+        else:
+            img_calibrated, calibration_timings = self._run_pipeline_with_timing(
+                normalized_raw,
+                list(item.calibration_steps),
+                ctx,
+                start_index=1,
+            )
+        if raw_normalization_timings:
+            calibration_timings = raw_normalization_timings + calibration_timings
+        inter_round_reference_image = (
+            img_calibrated.copy() if item.produces_inter_round_reference else None
+        )
+        intra_round_reference_image = (
+            img_calibrated.copy() if item.produces_intra_round_reference else None
+        )
 
         final_vol, extraction_timings = self._run_pipeline_with_timing(
             img_calibrated,
@@ -1248,6 +1616,65 @@ class DataSanitizer:
             },
         )
 
+    def _apply_raw_integer_normalizer(
+        self,
+        item: NativeVolumeWorkItem,
+        raw_vol: ImageArray,
+    ) -> tuple[ImageArray, list[dict[str, Any]]]:
+        step = item.raw_normalization_step
+        if step is None:
+            return raw_vol, []
+
+        step_started = time.perf_counter()
+        scope = step.params.get("scope")
+        if scope == "position":
+            lower, upper = integer_histogram_percentile_bounds(
+                raw_vol,
+                min_percentile=float(step.params["min_percentile"]),
+                max_percentile=float(step.params["max_percentile"]),
+            )
+        elif scope == "sample":
+            if self._preprocessing_context is None:
+                raise IntegerNormalizationError(
+                    "sample scope requires scheduler preprocessing context; no position fallback is allowed"
+                )
+            bound = self._preprocessing_context.sample_bound_for(item.key)
+            if raw_vol.dtype not in (np.dtype(np.uint8), np.dtype(np.uint16)):
+                raise IntegerNormalizationError(
+                    f"raw dtype must be uint8 or uint16; got {raw_vol.dtype}"
+                )
+            if bound.dtype != str(raw_vol.dtype):
+                raise IntegerNormalizationError(
+                    "sample normalization bound dtype "
+                    f"{bound.dtype!r} does not match raw dtype {raw_vol.dtype}"
+                )
+            lower, upper = bound.lower, bound.upper
+        else:
+            raise IntegerNormalizationError("scope must be position or sample")
+
+        normalized = clip_percentile_normalize(raw_vol, lower=lower, upper=upper)
+        return cast(ImageArray, normalized), [
+            {
+                "index": 0,
+                "method": step.method,
+                "provider": step.provider,
+                "duration_ms": _elapsed_ms_since(step_started),
+            }
+        ]
+
+    def _worker_input_context(self, item: NativeVolumeWorkItem) -> str:
+        if self._preprocessing_context is None:
+            return (
+                f"position {item.input_path} "
+                f"round {item.key.round_id} channel {item.key.channel_id}"
+            )
+        return (
+            f"sample {self._preprocessing_context.sample_id!r} "
+            f"position {self._preprocessing_context.position_id} "
+            f"round {item.key.round_id} channel {item.key.channel_id} "
+            f"path {item.input_path}"
+        )
+
     def _load_and_run_native_volume_work_item(
         self,
         *,
@@ -1258,16 +1685,33 @@ class DataSanitizer:
     ) -> NativeVolumeRunResult:
         volume_started = time.perf_counter()
         load_started = time.perf_counter()
-        raw_vol = cast(ImageArray, loader._lazy_load_tiff(item.input_path).compute())
+        try:
+            if item.raw_normalization_step is None:
+                raw_vol = cast(
+                    ImageArray, loader._lazy_load_tiff(item.input_path).compute()
+                )
+            else:
+                raw_vol = cast(
+                    ImageArray, np.asarray(tifffile.imread(item.input_path)).squeeze()
+                )
+        except (FileNotFoundError, OSError, ValueError, tifffile.TiffFileError) as exc:
+            raise IntegerNormalizationError(
+                f"{self._worker_input_context(item)}: raw input is unreadable: {exc}"
+            ) from exc
         load_ms = _elapsed_ms_since(load_started)
-        return self._run_native_volume_work_item(
-            item=item,
-            raw_vol=raw_vol,
-            output_writer=output_writer,
-            reference_images=reference_images,
-            load_ms=load_ms,
-            volume_started=volume_started,
-        )
+        try:
+            return self._run_native_volume_work_item(
+                item=item,
+                raw_vol=raw_vol,
+                output_writer=output_writer,
+                reference_images=reference_images,
+                load_ms=load_ms,
+                volume_started=volume_started,
+            )
+        except IntegerNormalizationError as exc:
+            raise IntegerNormalizationError(
+                f"{self._worker_input_context(item)}: {exc}"
+            ) from exc
 
     def _strip_native_volume_reference_payloads(
         self,
@@ -1289,7 +1733,11 @@ class DataSanitizer:
             for item in remaining_items
             for reference_key in item.required_reference_keys
         }
-        stale_keys = [reference_key for reference_key in reference_images if reference_key not in still_required]
+        stale_keys = [
+            reference_key
+            for reference_key in reference_images
+            if reference_key not in still_required
+        ]
         for reference_key in stale_keys:
             del reference_images[reference_key]
 
@@ -1305,7 +1753,9 @@ class DataSanitizer:
         results: list[NativeVolumeRunResult] = []
 
         for index, item in enumerate(plan.items):
-            if print_progress and (not results or results[-1].work_item.key.round_id != item.key.round_id):
+            if print_progress and (
+                not results or results[-1].work_item.key.round_id != item.key.round_id
+            ):
                 print(f" -> Processing Round {item.key.round_id}...")
 
             result = self._load_and_run_native_volume_work_item(
@@ -1315,7 +1765,9 @@ class DataSanitizer:
                 reference_images=dict(reference_images),
             )
             self._publish_native_volume_references(result, reference_images)
-            self._prune_native_reference_images(reference_images, plan.items[index + 1:])
+            self._prune_native_reference_images(
+                reference_images, plan.items[index + 1 :]
+            )
             results.append(self._strip_native_volume_reference_payloads(result))
 
         return results
@@ -1327,9 +1779,13 @@ class DataSanitizer:
     ) -> None:
         key = result.work_item.key
         if result.inter_round_reference_image is not None:
-            reference_images[NativeReferenceKey(role="inter_round", volume_key=key)] = result.inter_round_reference_image
+            reference_images[NativeReferenceKey(role="inter_round", volume_key=key)] = (
+                result.inter_round_reference_image
+            )
         if result.intra_round_reference_image is not None:
-            reference_images[NativeReferenceKey(role="intra_round", volume_key=key)] = result.intra_round_reference_image
+            reference_images[NativeReferenceKey(role="intra_round", volume_key=key)] = (
+                result.intra_round_reference_image
+            )
 
     def _run_native_volume_parallel(
         self,
@@ -1347,7 +1803,10 @@ class DataSanitizer:
             ready_items: list[NativeVolumeWorkItem] = [
                 item
                 for item in pending_items
-                if all(reference_key in reference_images for reference_key in item.required_reference_keys)
+                if all(
+                    reference_key in reference_images
+                    for reference_key in item.required_reference_keys
+                )
             ]
             if not ready_items:
                 unresolved = [
@@ -1382,7 +1841,9 @@ class DataSanitizer:
 
             completed_batch: list[NativeVolumeRunResult] = []
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                future_to_item: dict[Future[NativeVolumeRunResult], NativeVolumeWorkItem] = {}
+                future_to_item: dict[
+                    Future[NativeVolumeRunResult], NativeVolumeWorkItem
+                ] = {}
                 for item in ready_items:
                     future = executor.submit(
                         self._load_and_run_native_volume_work_item,
@@ -1398,13 +1859,20 @@ class DataSanitizer:
             completed_batch.sort(key=lambda result: result.work_item.order_index)
             for result in completed_batch:
                 self._publish_native_volume_references(result, reference_images)
-                completed_results[result.work_item.key] = self._strip_native_volume_reference_payloads(result)
+                completed_results[result.work_item.key] = (
+                    self._strip_native_volume_reference_payloads(result)
+                )
 
             ready_keys: set[NativeVolumeKey] = {item.key for item in ready_items}
-            pending_items = [item for item in pending_items if item.key not in ready_keys]
+            pending_items = [
+                item for item in pending_items if item.key not in ready_keys
+            ]
             self._prune_native_reference_images(reference_images, pending_items)
 
-        return [completed_results[item.key] for item in sorted(plan.items, key=lambda item: item.order_index)]
+        return [
+            completed_results[item.key]
+            for item in sorted(plan.items, key=lambda item: item.order_index)
+        ]
 
     def _run_native_preprocessing_kernel(
         self,
@@ -1421,22 +1889,38 @@ class DataSanitizer:
             raise ValueError("Native preprocessing kernel cannot run an empty sequence")
 
         seq_calibration, seq_extraction = self._split_sequence(sequence)
+        raw_normalization_step = (
+            sequence[0] if sequence[0].method == "clip_percentile_normalize" else None
+        )
+        execution_calibration_steps = seq_calibration
+        if (
+            raw_normalization_step is not None
+            and seq_calibration
+            and seq_calibration[0] == raw_normalization_step
+        ):
+            execution_calibration_steps = seq_calibration[1:]
         rounds_to_process = self._resolve_rounds_to_process(target_rounds)
         if print_progress and target_rounds is not None:
-            print(f" -> DEBUG: Only processing user-selected rounds: {rounds_to_process}")
+            print(
+                f" -> DEBUG: Only processing user-selected rounds: {rounds_to_process}"
+            )
         final_queue = self._ordered_round_queue(rounds_to_process)
         if print_progress:
-            print(f" -> Pipeline Split: {len(seq_calibration)} Calibration steps + {len(seq_extraction)} Extraction steps")
+            print(
+                f" -> Pipeline Split: {len(seq_calibration)} Calibration steps + {len(seq_extraction)} Extraction steps"
+            )
 
         worker_count = self._native_volume_worker_count(sequence)
         plan = self._build_native_preprocessing_plan(
             fov_id=fov_id,
             loader=loader,
-            calibration_steps=seq_calibration,
+            calibration_steps=execution_calibration_steps,
             extraction_steps=seq_extraction,
             final_queue=final_queue,
             output_writer=output_writer,
             worker_count=worker_count,
+            raw_normalization_step=raw_normalization_step,
+            preprocessing_context=self._preprocessing_context,
         )
         if worker_count == 1:
             run_results = self._run_native_volume_serial(
@@ -1453,7 +1937,9 @@ class DataSanitizer:
                 print_progress=print_progress,
             )
 
-        ordered_results = sorted(run_results, key=lambda result: result.work_item.order_index)
+        ordered_results = sorted(
+            run_results, key=lambda result: result.work_item.order_index
+        )
         output_files = [str(result.output_path) for result in ordered_results]
         volume_records = [result.volume_record for result in ordered_results]
 
@@ -1510,11 +1996,17 @@ class DataSanitizer:
                 "raw_data_path": str(input_root),
                 "filename_pattern": input_filename_pattern,
                 "rounds_processed": native_result["round_order"],
-                "target_rounds": list(target_rounds) if target_rounds is not None else None,
+                "target_rounds": list(target_rounds)
+                if target_rounds is not None
+                else None,
             },
             "pipeline_split": {
-                "calibration_steps": [step.method for step in native_result["calibration_steps"]],
-                "extraction_steps": [step.method for step in native_result["extraction_steps"]],
+                "calibration_steps": [
+                    step.method for step in native_result["calibration_steps"]
+                ],
+                "extraction_steps": [
+                    step.method for step in native_result["extraction_steps"]
+                ],
             },
             "raw_sequence": [
                 {
@@ -1536,17 +2028,17 @@ class DataSanitizer:
         """
         Phase A: 保持图像特征的步骤 (Denoise, Match) -> 输出用于做 Reference
         Phase B: 改变图像特征/去背景的步骤 (Morpho, Normalize) -> 输出用于存储
-        
+
         策略: 找到第一个名字里带 'morpho' 或 'background' 的步骤，从那里切开。
         """
-        split_idx = len(full_seq) # 默认不切分，全在 Phase A
-        
+        split_idx = len(full_seq)  # 默认不切分，全在 Phase A
+
         for i, step in enumerate(full_seq):
             name = step.method.lower()
-            if 'morpho' in name or 'background' in name:
+            if "morpho" in name or "background" in name:
                 split_idx = i
                 break
-        
+
         phase_a = full_seq[:split_idx]
         phase_b = full_seq[split_idx:]
         return phase_a, phase_b
@@ -1565,7 +2057,9 @@ class DataSanitizer:
         can either feed it into additional atoms or convert it to the canonical
         clean TIFF dtype at the persistence boundary.
         """
-        current_data, _step_timings = self._run_pipeline_with_timing(img_vol, pipeline_seq, context)
+        current_data, _step_timings = self._run_pipeline_with_timing(
+            img_vol, pipeline_seq, context
+        )
         return current_data
 
     def _native_sanitize_fov(
@@ -1588,7 +2082,9 @@ class DataSanitizer:
                 "input_contract": {
                     "raw_data_path": str(self.cfg.dataset.raw_data_path),
                     "filename_pattern": self.cfg.dataset.filename_pattern,
-                    "target_rounds": list(target_rounds) if target_rounds is not None else None,
+                    "target_rounds": list(target_rounds)
+                    if target_rounds is not None
+                    else None,
                     "rounds_processed": [],
                 },
                 "pipeline_split": {
@@ -1653,7 +2149,9 @@ class DataSanitizer:
             current_input_root = Path(self.cfg.dataset.raw_data_path)
             current_input_pattern = self.cfg.dataset.filename_pattern
 
-            for segment_index, (provider, steps) in enumerate(self._sequence_segments(full_seq)):
+            for segment_index, (provider, steps) in enumerate(
+                self._sequence_segments(full_seq)
+            ):
                 stage_root = Path(tmpdir) / f"segment_{segment_index}_{provider}"
                 if provider == "native":
                     segment_record = self._run_native_sequence_segment(
@@ -1671,7 +2169,9 @@ class DataSanitizer:
                             self.cfg,
                             matlab_session_owner=self._matlab_session_owner,
                         )
-                    matlab_output_root = Path(tmpdir) / f"segment_{segment_index}_{provider}_flat"
+                    matlab_output_root = (
+                        Path(tmpdir) / f"segment_{segment_index}_{provider}_flat"
+                    )
                     segment_record = self._matlab_backend.execute_sequence(
                         fov_id,
                         sequence=steps,
@@ -1688,35 +2188,51 @@ class DataSanitizer:
                         fov_id,
                         rounds_to_process,
                     )
-                    materialization_ms = round((time.perf_counter() - materialization_started) * 1000.0, 3)
+                    materialization_ms = round(
+                        (time.perf_counter() - materialization_started) * 1000.0, 3
+                    )
                     boundary_trace = segment_record.get("boundary_instrumentation")
                     if isinstance(boundary_trace, dict):
-                        phase_timings = boundary_trace.setdefault("phase_timings_ms", {})
+                        phase_timings = boundary_trace.setdefault(
+                            "phase_timings_ms", {}
+                        )
                         phase_details = boundary_trace.setdefault("phase_details", {})
                         seam_costs = boundary_trace.setdefault("seam_costs_ms", {})
-                        phase_timings["python_stage_materialization"] = materialization_ms
+                        phase_timings["python_stage_materialization"] = (
+                            materialization_ms
+                        )
                         phase_details["python_stage_materialization"] = {
                             "stage_root": str(stage_root),
                             "round_count": len(rounds_to_process),
                         }
                         seam_costs["canonical_persistence_ms"] = round(
-                            float(seam_costs.get("canonical_persistence_ms", 0.0) or 0.0) + materialization_ms,
+                            float(
+                                seam_costs.get("canonical_persistence_ms", 0.0) or 0.0
+                            )
+                            + materialization_ms,
                             3,
                         )
                         boundary_trace["total_duration_ms"] = round(
-                            float(boundary_trace.get("total_duration_ms", 0.0) or 0.0) + materialization_ms,
+                            float(boundary_trace.get("total_duration_ms", 0.0) or 0.0)
+                            + materialization_ms,
                             3,
                         )
                 else:
-                    raise ValueError(f"Unsupported preprocessing provider: {provider!r}")
+                    raise ValueError(
+                        f"Unsupported preprocessing provider: {provider!r}"
+                    )
 
                 segment_records.append(segment_record)
                 current_input_root = stage_root
                 current_input_pattern = self.cfg.dataset.filename_pattern
 
             canonical_copy_started = time.perf_counter()
-            output_files = self._copy_stage_outputs_to_clean_dir(current_input_root, fov_id, rounds_to_process)
-            canonical_copy_ms = round((time.perf_counter() - canonical_copy_started) * 1000.0, 3)
+            output_files = self._copy_stage_outputs_to_clean_dir(
+                current_input_root, fov_id, rounds_to_process
+            )
+            canonical_copy_ms = round(
+                (time.perf_counter() - canonical_copy_started) * 1000.0, 3
+            )
 
         finished_at = self._utc_now()
         duration_ms = round((time.perf_counter() - start_time) * 1000.0, 3)
@@ -1755,18 +2271,20 @@ class DataSanitizer:
             output files, and timing. The same payload is written to disk next to
             the FOV outputs.
         """
-        print(f"[{'='*20} Sanitizing FOV {fov_id} {'='*20}]")
+        print(f"[{'=' * 20} Sanitizing FOV {fov_id} {'=' * 20}]")
 
         providers_used = set(self.cfg.pipeline.preprocessing_providers_used())
         if providers_used == {"native"}:
             provenance = self._native_sanitize_fov(fov_id, target_rounds=target_rounds)
         else:
-            provenance = self._provider_dispatch_sanitize_fov(fov_id, target_rounds=target_rounds)
+            provenance = self._provider_dispatch_sanitize_fov(
+                fov_id, target_rounds=target_rounds
+            )
 
         write_preprocessing_provenance(self._base_output_dir(), fov_id, provenance)
         return provenance
 
     def _save_clean(self, img: ImageArray, f: int, r: int, c: int) -> Path:
         out_path = self.get_clean_path(f, r, c)
-        tifffile.imwrite(out_path, img, compression='zlib')
+        tifffile.imwrite(out_path, img, compression="zlib")
         return out_path
