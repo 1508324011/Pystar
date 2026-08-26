@@ -1927,7 +1927,7 @@ def build_sweep_payload(
     config_path = config_path.expanduser().resolve(strict=True)
     base_config_payload = _read_yaml_mapping(config_path)
     base_config = load_config(str(config_path))
-    config_fovs = [int(value) for value in base_config.dataset.parsed_fovs]
+    config_fovs = [task.fov_id for task in base_config.dataset.sample_tasks]
     normalized_fovs = None if fov_ids is None else tuple(int(value) for value in fov_ids)
     if stage33_fov1_policy and normalized_fovs is None:
         normalized_fovs = tuple(int(value) for value in STAGE33_FOV1_POLICY_FOV_IDS)

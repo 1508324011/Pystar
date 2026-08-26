@@ -37,7 +37,7 @@ def _base_config_payload(tmp_path: Path) -> dict[str, Any]:
             "pixel_size_z_nm": 300.0,
             "dimensions": {"z": 1, "height": 3, "width": 4},
             "io_chunk_size": {"z": 1, "y": 3, "x": 4},
-            "fov_list": 1,
+            "samples": {"validation_sample": {"positions": [1]}},
             "round_structure": {1: [0, 1], 2: [0, 1]},
             "channel_roles": {0: "seq", 1: "seq"},
         },
@@ -406,7 +406,7 @@ def test_stage32_limited_surface_is_inconclusive_even_when_clean_outputs_match(t
 def test_stage32_declared_full_multi_fov_subset_is_inconclusive(tmp_path: Path) -> None:
     base_config = _base_config_payload(tmp_path)
     dataset = cast(dict[str, Any], base_config["dataset"])
-    dataset["fov_list"] = [1, 2]
+    dataset["samples"] = {"sample_a": {"positions": [1]}, "sample_b": {"positions": [2]}}
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=base_config,
@@ -626,7 +626,7 @@ def test_stage33_fov1_policy_passes_on_fov1_surface_without_multi_fov_claim(tmp_
     validation_worktree = tmp_path / "pystar-next"
     base_config = _base_config_payload(tmp_path)
     dataset = cast(dict[str, Any], base_config["dataset"])
-    dataset["fov_list"] = [1, 2, 3]
+    dataset["samples"] = {"sample_a": {"positions": [1]}, "sample_b": {"positions": [2, 3]}}
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=base_config,
@@ -714,7 +714,7 @@ def test_stage33_fov1_policy_is_inconclusive_when_configured_rounds_are_omitted(
 def test_stage33_fov1_policy_rejects_non_fov1_selection(tmp_path: Path) -> None:
     base_config = _base_config_payload(tmp_path)
     dataset = cast(dict[str, Any], base_config["dataset"])
-    dataset["fov_list"] = [1, 2]
+    dataset["samples"] = {"sample_a": {"positions": [1]}, "sample_b": {"positions": [2]}}
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=base_config,
