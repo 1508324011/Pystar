@@ -22,7 +22,7 @@ def write_atomic_stream(
     newline: str | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path: Path | None = None
+    owned_temporary_path: Path | None = None
     try:
         with NamedTemporaryFile(
             mode="w",
@@ -33,12 +33,12 @@ def write_atomic_stream(
             suffix=".tmp",
             delete=False,
         ) as stream:
-            temporary_path = Path(stream.name)
+            owned_temporary_path = Path(stream.name)
             write_payload(stream)
             stream.flush()
             os.fsync(stream.fileno())
-        temporary_path.replace(path)
-    except (OSError, KeyboardInterrupt):
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
-        raise
+        owned_temporary_path.replace(path)
+        owned_temporary_path = None
+    finally:
+        if owned_temporary_path is not None:
+            owned_temporary_path.unlink(missing_ok=True)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,17 @@ from sample_shared_contract_helpers import (
     write_initial_sample_raw,
     write_shared_payload,
 )
+
+
+class _CustomReplaceInterruption(BaseException):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _InterruptedReplaceCase:
+    exception_type: type[BaseException]
+    has_existing_target: bool
+    repeat_index: int
 
 
 def _artifact_from_payload(payload: dict[str, object]) -> SampleSharedArtifact:
@@ -182,8 +194,19 @@ def test_reader_rejects_position_divergent_sample_shared_dtype_and_bounds(
         load_sample_shared_artifact(contract.path, _sample_a_expectation())
 
 
-def test_writer_removes_temp_file_when_replace_is_interrupted(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+INTERRUPTED_REPLACE_CASES = tuple(
+    _InterruptedReplaceCase(exception_type, has_existing_target, repeat_index)
+    for exception_type in (OSError, KeyboardInterrupt, _CustomReplaceInterruption)
+    for has_existing_target in (False, True)
+    for repeat_index in range(3)
+)
+
+
+@pytest.mark.parametrize("replace_case", INTERRUPTED_REPLACE_CASES)
+def test_writer_preserves_atomic_outputs_when_replace_is_interrupted(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    replace_case: _InterruptedReplaceCase,
 ) -> None:
     # Given
     from sample_scheduler_helpers import config
@@ -195,20 +218,33 @@ def test_writer_removes_temp_file_when_replace_is_interrupted(
     artifact = _artifact_from_payload(
         expected_two_position_payload(source_paths, (7.5, 42.5), (75.0, 425.0))
     )
+    existing_bytes = b'{"schema":"previous"}\n'
+    contract.path.parent.mkdir(parents=True, exist_ok=True)
+    if replace_case.has_existing_target:
+        contract.path.write_bytes(existing_bytes)
+    foreign_temp = contract.path.parent / f".{contract.path.name}.foreign.tmp"
+    foreign_temp.write_text(f"foreign-{replace_case.repeat_index}", encoding="utf-8")
 
     def interrupt_replace(self: Path, target: str | os.PathLike[str]) -> Path:
         if (
             self.name.startswith(f".{contract.path.name}.")
             and Path(target) == contract.path
         ):
-            raise KeyboardInterrupt
+            raise replace_case.exception_type("replace interrupted")
         return original_replace(self, target)
 
     original_replace = Path.replace
     monkeypatch.setattr(Path, "replace", interrupt_replace)
 
     # When / Then
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(replace_case.exception_type):
         write_sample_shared_artifact(contract.path, artifact)
-    assert not contract.path.exists()
-    assert shared_temp_files(contract.path) == ()
+    if replace_case.has_existing_target:
+        assert contract.path.read_bytes() == existing_bytes
+    else:
+        assert not contract.path.exists()
+    assert (
+        foreign_temp.read_text(encoding="utf-8")
+        == f"foreign-{replace_case.repeat_index}"
+    )
+    assert shared_temp_files(contract.path) == (foreign_temp.name,)
