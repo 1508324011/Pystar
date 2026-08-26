@@ -21,6 +21,7 @@ from .runtime_artifacts import (
     SCOPE_STATUSES,
     FieldSemantics,
     ScopeMetadata,
+    is_explicit_global_only_transform,
 )
 
 
@@ -190,7 +191,9 @@ def _build_matlab_stage_contracts(
 
 def _validate_matlab_stage_contracts(stage_contracts: Any) -> None:
     if not isinstance(stage_contracts, Mapping):
-        raise ValueError("Provenance requested intent matlab_stage_contracts must be a mapping when present")
+        raise ValueError(
+            "Provenance requested intent matlab_stage_contracts must be a mapping when present"
+        )
 
     required_stages = tuple(MATLAB_STAGE_CONFIG_SURFACES)
     missing_stages = set(required_stages).difference(stage_contracts.keys())
@@ -206,9 +209,13 @@ def _validate_matlab_stage_contracts(stage_contracts: Any) -> None:
             raise ValueError(f"matlab_stage_contracts.{stage_name} must be a mapping")
         declared_intent = contract.get("declared_intent")
         if not isinstance(declared_intent, str) or not declared_intent:
-            raise ValueError(f"matlab_stage_contracts.{stage_name}.declared_intent must be a non-empty string")
+            raise ValueError(
+                f"matlab_stage_contracts.{stage_name}.declared_intent must be a non-empty string"
+            )
         if not isinstance(contract.get("matlab_requested"), bool):
-            raise ValueError(f"matlab_stage_contracts.{stage_name}.matlab_requested must be a boolean")
+            raise ValueError(
+                f"matlab_stage_contracts.{stage_name}.matlab_requested must be a boolean"
+            )
         current_support_status = contract.get("current_support_status")
         if current_support_status not in MATLAB_STAGE_SUPPORT_STATUSES:
             raise ValueError(
@@ -216,7 +223,9 @@ def _validate_matlab_stage_contracts(stage_contracts: Any) -> None:
                 f"{sorted(MATLAB_STAGE_SUPPORT_STATUSES)}, got {current_support_status!r}"
             )
         if contract.get("artifact_owner") != "python_pystar":
-            raise ValueError(f"matlab_stage_contracts.{stage_name}.artifact_owner must be 'python_pystar'")
+            raise ValueError(
+                f"matlab_stage_contracts.{stage_name}.artifact_owner must be 'python_pystar'"
+            )
         if contract.get("failure_contract") != "fail_loud_no_fallback":
             raise ValueError(
                 f"matlab_stage_contracts.{stage_name}.failure_contract must be 'fail_loud_no_fallback'"
@@ -240,9 +249,8 @@ def _validate_matlab_stage_contracts(stage_contracts: Any) -> None:
                 f"matlab_stage_contracts.{stage_name}.python_owned_artifacts must be a non-empty string list"
             )
         promotion_blockers = contract.get("promotion_blockers")
-        if (
-            not isinstance(promotion_blockers, list)
-            or not all(isinstance(item, str) and item for item in promotion_blockers)
+        if not isinstance(promotion_blockers, list) or not all(
+            isinstance(item, str) and item for item in promotion_blockers
         ):
             raise ValueError(
                 f"matlab_stage_contracts.{stage_name}.promotion_blockers must be a string list"
@@ -287,13 +295,19 @@ def _validate_matlab_stage_contracts(stage_contracts: Any) -> None:
                 )
 
 
-def build_matlab_stage_contracts_from_config(config: ExperimentConfig) -> Dict[str, Dict[str, Any]]:
+def build_matlab_stage_contracts_from_config(
+    config: ExperimentConfig,
+) -> Dict[str, Dict[str, Any]]:
     execution_envelope = build_execution_envelope(config)
     registration_profile = derive_registration_profile(config)
-    return _build_matlab_stage_contracts(config, execution_envelope, registration_profile)
+    return _build_matlab_stage_contracts(
+        config, execution_envelope, registration_profile
+    )
 
 
-def get_matlab_stage_contract(config: ExperimentConfig, stage_name: str) -> Dict[str, Any]:
+def get_matlab_stage_contract(
+    config: ExperimentConfig, stage_name: str
+) -> Dict[str, Any]:
     stage_contracts = build_matlab_stage_contracts_from_config(config)
     if stage_name not in stage_contracts:
         raise ValueError(
@@ -302,7 +316,9 @@ def get_matlab_stage_contract(config: ExperimentConfig, stage_name: str) -> Dict
     return dict(stage_contracts[stage_name])
 
 
-def _backfill_requested_intent_diagnostic_defaults(provenance: MutableMapping[str, Any]) -> None:
+def _backfill_requested_intent_diagnostic_defaults(
+    provenance: MutableMapping[str, Any],
+) -> None:
     """Backfill new diagnostic-only intent fields for legacy 1.0.0 manifests.
 
     New writes must include these fields explicitly via ``build_release_contract``.
@@ -341,10 +357,14 @@ def _backfill_requested_intent_diagnostic_defaults(provenance: MutableMapping[st
     key_parameters.setdefault("final_corr_release_gate", False)
 
 
-backfill_requested_intent_diagnostic_defaults = _backfill_requested_intent_diagnostic_defaults
+backfill_requested_intent_diagnostic_defaults = (
+    _backfill_requested_intent_diagnostic_defaults
+)
 
 
-def _default_field_semantics_payload(*, recorded_at: Optional[str] = None) -> Dict[str, Any]:
+def _default_field_semantics_payload(
+    *, recorded_at: Optional[str] = None
+) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "representation": "unknown",
         "composition": "unknown",
@@ -361,7 +381,9 @@ def _coerce_field_semantics_payload(
     field_name: str,
     recorded_at: Optional[str] = None,
 ) -> Dict[str, Any]:
-    semantics = FieldSemantics.from_legacy(value, field_name=field_name, recorded_at=recorded_at)
+    semantics = FieldSemantics.from_legacy(
+        value, field_name=field_name, recorded_at=recorded_at
+    )
     return cast(Dict[str, Any], semantics.to_legacy())
 
 
@@ -390,6 +412,7 @@ def _infer_field_semantics_support(transforms: Mapping[Any, Any]) -> Dict[str, A
     has_global_shift = False
     has_flow_2d = False
     has_flow_3d = False
+    has_global_only = False
 
     for _, transform_data in transforms.items():
         if not _is_round_transform_entry(transform_data):
@@ -405,14 +428,19 @@ def _infer_field_semantics_support(transforms: Mapping[Any, Any]) -> Dict[str, A
         flow_3d = transform_data.get("flow_3d")
         if isinstance(flow_3d, np.ndarray):
             has_flow_3d = True
-        elif isinstance(flow_3d, Mapping) and flow_3d.get("storage") == FLOW_3D_SIDECAR_STORAGE:
+        elif (
+            isinstance(flow_3d, Mapping)
+            and flow_3d.get("storage") == FLOW_3D_SIDECAR_STORAGE
+        ):
             has_flow_3d = True
+        if is_explicit_global_only_transform(transform_data):
+            has_global_only = True
 
     return {
         "has_global_shift": has_global_shift,
         "has_flow_2d": has_flow_2d,
         "has_flow_3d": has_flow_3d,
-        "supports_composition": has_global_shift and has_flow_3d,
+        "supports_composition": has_global_shift and (has_flow_3d or has_global_only),
     }
 
 
@@ -459,7 +487,9 @@ def _summarize_round_field_semantics(
     }
 
 
-def validate_field_semantics_contract(field_semantics_contract: Mapping[Any, Any]) -> Dict[str, Any]:
+def validate_field_semantics_contract(
+    field_semantics_contract: Mapping[Any, Any],
+) -> Dict[str, Any]:
     declared = _coerce_field_semantics_payload(
         field_semantics_contract.get("declared"),
         field_name="field_semantics_contract.declared",
@@ -479,24 +509,38 @@ def validate_field_semantics_contract(field_semantics_contract: Mapping[Any, Any
 
     errors: List[str] = []
     if declared["representation"] == "unknown":
-        errors.append("Field representation is unknown - extraction semantics remain unresolved")
+        errors.append(
+            "Field representation is unknown - extraction semantics remain unresolved"
+        )
     if declared["composition"] == "unknown":
-        errors.append("Field composition is unknown - global/local composition remains unresolved")
+        errors.append(
+            "Field composition is unknown - global/local composition remains unresolved"
+        )
     if expected["representation"] == "unknown":
         errors.append("Extraction-expected field representation is unknown")
     if expected["composition"] == "unknown":
         errors.append("Extraction-expected field composition is unknown")
 
     if consistency_check.get("registration_vs_pipeline") == "mismatch":
-        errors.append("Registration-declared field semantics do not match pipeline/extraction expectations")
+        errors.append(
+            "Registration-declared field semantics do not match pipeline/extraction expectations"
+        )
 
     if consistency_check.get("persisted_rounds_vs_declared") == "mismatch":
-        errors.append("Persisted round-level _semantics do not match declared registration field semantics")
+        errors.append(
+            "Persisted round-level _semantics do not match declared registration field semantics"
+        )
 
-    if expected["composition"] != "unknown" and not isinstance(inferred.get("supports_composition"), bool):
-        errors.append("field_semantics_contract.inferred.supports_composition must be a boolean")
+    if expected["composition"] != "unknown" and not isinstance(
+        inferred.get("supports_composition"), bool
+    ):
+        errors.append(
+            "field_semantics_contract.inferred.supports_composition must be a boolean"
+        )
 
-    if expected["composition"] == "sequential_global_then_local" and not inferred.get("supports_composition"):
+    if expected["composition"] == "sequential_global_then_local" and not inferred.get(
+        "supports_composition"
+    ):
         errors.append(
             "Expected sequential_global_then_local composition, but delivered transforms do not provide both global_shift_3d and flow_3d"
         )
@@ -527,11 +571,15 @@ def build_field_semantics_contract(
         "expected": expected,
         "inferred": inferred,
         "consistency_check": {
-            "registration_vs_pipeline": "match" if _field_semantics_match(declared, expected) else "mismatch",
+            "registration_vs_pipeline": "match"
+            if _field_semantics_match(declared, expected)
+            else "mismatch",
             "persisted_rounds_vs_declared": persisted_rounds["state"],
             "rounds_with_semantics": persisted_rounds["rounds_with_semantics"],
             "rounds_missing_semantics": persisted_rounds["rounds_missing_semantics"],
-            "rounds_mismatching_semantics": persisted_rounds["rounds_mismatching_semantics"],
+            "rounds_mismatching_semantics": persisted_rounds[
+                "rounds_mismatching_semantics"
+            ],
         },
     }
     contract["validation"] = validate_field_semantics_contract(contract)
@@ -589,7 +637,9 @@ def _backfill_field_semantics_contract(
         "rounds_mismatching_semantics": round_summary["rounds_mismatching_semantics"],
     }
 
-    field_semantics_contract["validation"] = validate_field_semantics_contract(field_semantics_contract)
+    field_semantics_contract["validation"] = validate_field_semantics_contract(
+        field_semantics_contract
+    )
 
     runtime_context = provenance.get("runtime_context")
     if isinstance(runtime_context, dict):
@@ -610,7 +660,9 @@ def _backfill_field_semantics_contract(
 backfill_field_semantics_contract = _backfill_field_semantics_contract
 
 
-def build_execution_envelope(config: Optional[ExperimentConfig] = None) -> Dict[str, str]:
+def build_execution_envelope(
+    config: Optional[ExperimentConfig] = None,
+) -> Dict[str, str]:
     if config is None:
         envelope = dict(RC_FACTS)
     else:
@@ -687,7 +739,9 @@ def derive_registration_profile(config: ExperimentConfig) -> Dict[str, Any]:
 
     profile = REGISTRATION_PROFILE_FACTS.get(reg_cfg.local_method)
     if profile is None:
-        raise ValueError(f"Unsupported registration profile for local method: {reg_cfg.local_method!r}")
+        raise ValueError(
+            f"Unsupported registration profile for local method: {reg_cfg.local_method!r}"
+        )
     backend_mode_status = "phase1_mainline"
     if global_provider != "native":
         backend_mode_status = MATLAB_STAGE_ARTIFACT_CONTRACT_SUPPORTED
@@ -711,6 +765,7 @@ def summarize_delivered_capability(
     round_ids: List[int] = []
     flow_2d_rounds: List[int] = []
     flow_3d_rounds: List[int] = []
+    global_only_rounds: List[int] = []
     missing_flow_3d_rounds: List[int] = []
 
     for round_key, transform_data in transforms.items():
@@ -728,7 +783,10 @@ def summarize_delivered_capability(
             and isinstance(flow_3d.get("path"), str)
             and bool(flow_3d.get("path"))
         )
-        is_reference_round = bool(transform_data.get("is_reference_round", round_id == reference_round))
+        is_reference_round = bool(
+            transform_data.get("is_reference_round", round_id == reference_round)
+        )
+        is_global_only = is_explicit_global_only_transform(transform_data)
 
         if has_flow_2d:
             delivered_capabilities.add("flow_2d")
@@ -736,13 +794,17 @@ def summarize_delivered_capability(
         if has_flow_3d:
             delivered_capabilities.add("flow_3d")
             flow_3d_rounds.append(round_id)
-        if not is_reference_round and not has_flow_3d:
+        if is_global_only:
+            delivered_capabilities.add("global_only")
+            global_only_rounds.append(round_id)
+        if not is_reference_round and not has_flow_3d and not is_global_only:
             missing_flow_3d_rounds.append(round_id)
 
         round_rows[str(round_id)] = {
             "is_reference_round": is_reference_round,
             "has_flow_2d": has_flow_2d,
             "has_flow_3d": has_flow_3d,
+            "is_global_only": is_global_only,
         }
 
     return {
@@ -751,12 +813,15 @@ def summarize_delivered_capability(
         "delivered_transform_capabilities": sorted(delivered_capabilities),
         "flow_2d_rounds": sorted(flow_2d_rounds),
         "flow_3d_rounds": sorted(flow_3d_rounds),
+        "global_only_rounds": sorted(global_only_rounds),
         "missing_flow_3d_rounds": sorted(missing_flow_3d_rounds),
         "per_round": round_rows,
     }
 
 
-def _coerce_scope_int_tuple(value: Any, *, field_name: str, length: int) -> tuple[int, ...]:
+def _coerce_scope_int_tuple(
+    value: Any, *, field_name: str, length: int
+) -> tuple[int, ...]:
     if not isinstance(value, (list, tuple)):
         raise ValueError(f"{field_name} must be a list/tuple of {length} integers")
     if len(value) != length:
@@ -770,7 +835,9 @@ def _coerce_scope_int_tuple(value: Any, *, field_name: str, length: int) -> tupl
     return tuple(coerced)
 
 
-def _normalize_round_scope_metadata(scope_payload: Any, *, field_name: str) -> Dict[str, Any]:
+def _normalize_round_scope_metadata(
+    scope_payload: Any, *, field_name: str
+) -> Dict[str, Any]:
     scope = ScopeMetadata.from_legacy(scope_payload, field_name=field_name)
     normalized: Dict[str, Any] = {
         "coverage_mode": scope.coverage_mode,
@@ -838,7 +905,9 @@ def infer_delivered_scope_coverage(transforms: Mapping[Any, Any]) -> str:
         require_all_rounds=True,
     )
     if round_scope_metadata is None:
-        raise ValueError("Cannot derive delivered scope coverage without explicit round _scope metadata")
+        raise ValueError(
+            "Cannot derive delivered scope coverage without explicit round _scope metadata"
+        )
     return str(round_scope_metadata["coverage_mode"])
 
 
@@ -956,19 +1025,25 @@ def _format_scope_region(scope_metadata: Mapping[str, Any]) -> str:
     origin = scope_metadata.get("region_origin_zyx")
     shape = scope_metadata.get("region_shape_zyx")
     if not isinstance(origin, tuple) or not isinstance(shape, tuple):
-        raise ValueError("Scope metadata is missing normalized region_origin_zyx/region_shape_zyx tuples")
+        raise ValueError(
+            "Scope metadata is missing normalized region_origin_zyx/region_shape_zyx tuples"
+        )
 
     z0, y0, x0 = origin
     dz, dy, dx = shape
     return f"z[{z0}:{z0 + dz}) y[{y0}:{y0 + dy}) x[{x0}:{x0 + dx})"
 
 
-def build_release_contract(config: ExperimentConfig, transforms: Mapping[Any, Any]) -> Dict[str, Any]:
+def build_release_contract(
+    config: ExperimentConfig, transforms: Mapping[Any, Any]
+) -> Dict[str, Any]:
     requested_mode = config.pipeline.extraction.transform_application_mode
     reference_round = int(config.pipeline.registration.reference_round)
     execution_envelope = build_execution_envelope(config)
     registration_profile = derive_registration_profile(config)
-    matlab_stage_contracts = _build_matlab_stage_contracts(config, execution_envelope, registration_profile)
+    matlab_stage_contracts = _build_matlab_stage_contracts(
+        config, execution_envelope, registration_profile
+    )
     delivered_capability = summarize_delivered_capability(transforms, reference_round)
     scope_contract = build_scope_contract(config, transforms)
     field_semantics_contract = build_field_semantics_contract(config, transforms)
@@ -996,9 +1071,13 @@ def build_release_contract(config: ExperimentConfig, transforms: Mapping[Any, An
     elif uses_matlab_global:
         application_intent = "artifact_contract_image_warp_matlab_global_provider"
     elif uses_matlab_preprocessing:
-        application_intent = "artifact_contract_image_warp_matlab_preprocessing_provider"
+        application_intent = (
+            "artifact_contract_image_warp_matlab_preprocessing_provider"
+        )
     elif uses_matlab_spot_finding and uses_matlab_extraction:
-        application_intent = "artifact_contract_image_warp_matlab_spot_finding_extraction_provider"
+        application_intent = (
+            "artifact_contract_image_warp_matlab_spot_finding_extraction_provider"
+        )
     elif uses_matlab_spot_finding:
         application_intent = "artifact_contract_image_warp_matlab_spot_finding_provider"
     elif uses_matlab_extraction:
@@ -1047,6 +1126,20 @@ def build_release_contract(config: ExperimentConfig, transforms: Mapping[Any, An
         for round_id in delivered_capability["round_ids"]
         if round_id != reference_round
     ]
+    expected_flow_3d_round_set = set(expected_flow_3d_rounds)
+    delivered_flow_3d_rounds = sorted(
+        expected_flow_3d_round_set.intersection(delivered_capability["flow_3d_rounds"])
+    )
+    accepted_global_only_rounds = sorted(
+        expected_flow_3d_round_set.intersection(
+            delivered_capability["global_only_rounds"]
+        )
+    )
+    missing_flow_3d_rounds = sorted(
+        expected_flow_3d_round_set.intersection(
+            delivered_capability["missing_flow_3d_rounds"]
+        )
+    )
     gate0_required = requested_mode == "image_warp"
     gate0_passed = gate0_required and status == "valid"
 
@@ -1061,7 +1154,9 @@ def build_release_contract(config: ExperimentConfig, transforms: Mapping[Any, An
             "spot_finding_provider": config.pipeline.spot_finding.provider,
             "extraction_provider": config.pipeline.extraction.provider,
             "matlab_stage_contracts": matlab_stage_contracts,
-            "backend_mode_status": registration_profile.get("backend_mode_status", "unknown"),
+            "backend_mode_status": registration_profile.get(
+                "backend_mode_status", "unknown"
+            ),
             "local_acceptance_mode": LOCAL_ACCEPTANCE_MODE,
             "final_corr_metric": FINAL_CORR_METRIC,
             "final_corr_diagnostic_only": True,
@@ -1082,8 +1177,9 @@ def build_release_contract(config: ExperimentConfig, transforms: Mapping[Any, An
                 "passed": gate0_passed,
                 "sidecar_storage": FLOW_3D_SIDECAR_STORAGE,
                 "expected_flow_3d_rounds": expected_flow_3d_rounds,
-                "delivered_flow_3d_rounds": delivered_capability["flow_3d_rounds"],
-                "missing_flow_3d_rounds": delivered_capability["missing_flow_3d_rounds"],
+                "delivered_flow_3d_rounds": delivered_flow_3d_rounds,
+                "accepted_global_only_rounds": accepted_global_only_rounds,
+                "missing_flow_3d_rounds": missing_flow_3d_rounds,
             },
         },
     }
@@ -1106,7 +1202,9 @@ def validate_execution_envelope(envelope: Dict[str, str]) -> None:
 
 
 def is_phase1_mainline_execution_envelope(envelope: Mapping[str, str]) -> bool:
-    return all(envelope.get(key) == expected_value for key, expected_value in RC_FACTS.items())
+    return all(
+        envelope.get(key) == expected_value for key, expected_value in RC_FACTS.items()
+    )
 
 
 def create_provenance(
@@ -1141,7 +1239,9 @@ def create_provenance(
     """
 
     if release_contract is None:
-        raise ValueError("create_provenance requires an explicit release_contract payload")
+        raise ValueError(
+            "create_provenance requires an explicit release_contract payload"
+        )
 
     # Validate RC facts
     if execution_envelope is None:
@@ -1220,7 +1320,9 @@ def validate_provenance_schema(provenance: Dict[str, Any]) -> None:
 
     requested_intent = release_contract.get("requested_intent")
     if not isinstance(requested_intent, Mapping):
-        raise ValueError("Provenance field 'release_contract.requested_intent' must be a mapping")
+        raise ValueError(
+            "Provenance field 'release_contract.requested_intent' must be a mapping"
+        )
 
     _ = validate_scope_contract(release_contract)
 
@@ -1232,7 +1334,9 @@ def validate_provenance_schema(provenance: Dict[str, Any]) -> None:
 
     application_intent = requested_intent.get("application_intent")
     if not isinstance(application_intent, str) or not application_intent.strip():
-        raise ValueError("Provenance requested intent must declare a non-empty application_intent")
+        raise ValueError(
+            "Provenance requested intent must declare a non-empty application_intent"
+        )
 
     local_acceptance_mode = requested_intent.get("local_acceptance_mode")
     if local_acceptance_mode != LOCAL_ACCEPTANCE_MODE:
@@ -1247,10 +1351,14 @@ def validate_provenance_schema(provenance: Dict[str, Any]) -> None:
         )
 
     if requested_intent.get("final_corr_diagnostic_only") is not True:
-        raise ValueError("Provenance requested intent must declare final_corr_diagnostic_only=True")
+        raise ValueError(
+            "Provenance requested intent must declare final_corr_diagnostic_only=True"
+        )
 
     if requested_intent.get("final_corr_release_gate") is not False:
-        raise ValueError("Provenance requested intent must declare final_corr_release_gate=False")
+        raise ValueError(
+            "Provenance requested intent must declare final_corr_release_gate=False"
+        )
 
     matlab_stage_contracts = requested_intent.get("matlab_stage_contracts")
     if matlab_stage_contracts is not None:
@@ -1263,11 +1371,17 @@ def validate_provenance_schema(provenance: Dict[str, Any]) -> None:
     requested_registration_backend = requested_envelope.get("registration_backend")
     requested_accelerator = requested_envelope.get("accelerator")
     if not isinstance(requested_preprocessing_backend, str):
-        raise ValueError("Provenance requested execution_envelope.preprocessing_backend must be a string")
+        raise ValueError(
+            "Provenance requested execution_envelope.preprocessing_backend must be a string"
+        )
     if not isinstance(requested_registration_backend, str):
-        raise ValueError("Provenance requested execution_envelope.registration_backend must be a string")
+        raise ValueError(
+            "Provenance requested execution_envelope.registration_backend must be a string"
+        )
     if not isinstance(requested_accelerator, str):
-        raise ValueError("Provenance requested execution_envelope.accelerator must be a string")
+        raise ValueError(
+            "Provenance requested execution_envelope.accelerator must be a string"
+        )
     validate_execution_envelope(
         {
             "preprocessing_backend": requested_preprocessing_backend,
@@ -1278,27 +1392,41 @@ def validate_provenance_schema(provenance: Dict[str, Any]) -> None:
 
     registration_profile = requested_intent.get("registration_profile")
     if not isinstance(registration_profile, Mapping):
-        raise ValueError("Provenance requested intent must include registration_profile mapping")
+        raise ValueError(
+            "Provenance requested intent must include registration_profile mapping"
+        )
 
     profile_name = registration_profile.get("name")
     if not isinstance(profile_name, str) or not profile_name.strip():
-        raise ValueError("Provenance registration profile must declare a non-empty name")
+        raise ValueError(
+            "Provenance registration profile must declare a non-empty name"
+        )
 
     declared_capabilities = registration_profile.get("declared_transform_capabilities")
     if not isinstance(declared_capabilities, list) or not declared_capabilities:
-        raise ValueError("Provenance registration profile must declare non-empty transform capabilities")
+        raise ValueError(
+            "Provenance registration profile must declare non-empty transform capabilities"
+        )
 
     delivered_capability = release_contract.get("delivered_capability")
     if not isinstance(delivered_capability, Mapping):
-        raise ValueError("Provenance field 'release_contract.delivered_capability' must be a mapping")
+        raise ValueError(
+            "Provenance field 'release_contract.delivered_capability' must be a mapping"
+        )
 
-    delivered_capabilities = delivered_capability.get("delivered_transform_capabilities")
+    delivered_capabilities = delivered_capability.get(
+        "delivered_transform_capabilities"
+    )
     if not isinstance(delivered_capabilities, list) or not delivered_capabilities:
-        raise ValueError("Provenance delivered capability must declare delivered_transform_capabilities")
+        raise ValueError(
+            "Provenance delivered capability must declare delivered_transform_capabilities"
+        )
 
     field_semantics_contract = release_contract.get("field_semantics_contract")
     if not isinstance(field_semantics_contract, Mapping):
-        raise ValueError("Provenance field 'release_contract.field_semantics_contract' must be a mapping")
+        raise ValueError(
+            "Provenance field 'release_contract.field_semantics_contract' must be a mapping"
+        )
 
     _ = _coerce_field_semantics_payload(
         field_semantics_contract.get("declared"),
@@ -1311,26 +1439,43 @@ def validate_provenance_schema(provenance: Dict[str, Any]) -> None:
 
     inferred = field_semantics_contract.get("inferred")
     if not isinstance(inferred, Mapping):
-        raise ValueError("Provenance field_semantics_contract must include inferred mapping")
-    for key in ("has_global_shift", "has_flow_2d", "has_flow_3d", "supports_composition"):
+        raise ValueError(
+            "Provenance field_semantics_contract must include inferred mapping"
+        )
+    for key in (
+        "has_global_shift",
+        "has_flow_2d",
+        "has_flow_3d",
+        "supports_composition",
+    ):
         value = inferred.get(key)
         if not isinstance(value, bool):
-            raise ValueError(f"Provenance field_semantics_contract.inferred.{key} must be a boolean")
+            raise ValueError(
+                f"Provenance field_semantics_contract.inferred.{key} must be a boolean"
+            )
 
     consistency_check = field_semantics_contract.get("consistency_check")
     if not isinstance(consistency_check, Mapping):
-        raise ValueError("Provenance field_semantics_contract must include consistency_check mapping")
+        raise ValueError(
+            "Provenance field_semantics_contract must include consistency_check mapping"
+        )
 
     validation = field_semantics_contract.get("validation")
     if not isinstance(validation, Mapping):
-        raise ValueError("Provenance field_semantics_contract must include validation mapping")
+        raise ValueError(
+            "Provenance field_semantics_contract must include validation mapping"
+        )
     validation_errors = validation.get("errors")
     if not isinstance(validation_errors, list):
-        raise ValueError("Provenance field_semantics_contract.validation.errors must be a list")
+        raise ValueError(
+            "Provenance field_semantics_contract.validation.errors must be a list"
+        )
 
     release_gate = release_contract.get("release_gate")
     if not isinstance(release_gate, Mapping):
-        raise ValueError("Provenance field 'release_contract.release_gate' must be a mapping")
+        raise ValueError(
+            "Provenance field 'release_contract.release_gate' must be a mapping"
+        )
 
     gate_status = release_gate.get("status")
     if gate_status not in RELEASE_GATE_STATUSES:
@@ -1405,7 +1550,9 @@ def _require_timestamp_value(value: Any, field_name: str) -> Any:
     return required_value
 
 
-def _format_duration_value(duration_value: Any, start_value: Any, end_value: Any) -> str:
+def _format_duration_value(
+    duration_value: Any, start_value: Any, end_value: Any
+) -> str:
     if duration_value is not None:
         try:
             total_seconds = int(round(float(duration_value)))
@@ -1430,7 +1577,9 @@ def _format_duration_value(duration_value: Any, start_value: Any, end_value: Any
     return _format_duration_value((end_dt - start_dt).total_seconds(), None, None)
 
 
-def _require_duration_value(duration_value: Any, start_value: Any, end_value: Any) -> Any:
+def _require_duration_value(
+    duration_value: Any, start_value: Any, end_value: Any
+) -> Any:
     if duration_value is not None:
         try:
             _ = float(duration_value)
@@ -1464,7 +1613,9 @@ def _format_scalar(value: Any) -> str:
     return str(value)
 
 
-def _format_memory_value(hardware_context: Mapping[str, Any], runtime_context: Mapping[str, Any]) -> str:
+def _format_memory_value(
+    hardware_context: Mapping[str, Any], runtime_context: Mapping[str, Any]
+) -> str:
     memory_bytes = _pick_first(
         hardware_context,
         "memory_available_bytes",
@@ -1480,7 +1631,7 @@ def _format_memory_value(hardware_context: Mapping[str, Any], runtime_context: M
         )
     if memory_bytes is not None:
         try:
-            gib = float(memory_bytes) / (1024 ** 3)
+            gib = float(memory_bytes) / (1024**3)
         except (TypeError, ValueError):
             return _format_scalar(memory_bytes)
         return f"{gib:.2f} GiB"
@@ -1565,8 +1716,12 @@ def _extract_round_summary(
     manifest_payload: Mapping[Any, Any],
     provenance: Mapping[str, Any],
 ) -> List[Dict[str, Any]]:
-    runtime_context = _require_mapping(provenance.get("runtime_context"), "runtime_context")
-    stage_outcomes = _require_mapping(provenance.get("stage_outcomes"), "stage_outcomes")
+    runtime_context = _require_mapping(
+        provenance.get("runtime_context"), "runtime_context"
+    )
+    stage_outcomes = _require_mapping(
+        provenance.get("stage_outcomes"), "stage_outcomes"
+    )
 
     raw_round_summary = None
     for container in (stage_outcomes, runtime_context):
@@ -1600,11 +1755,15 @@ def _extract_round_summary(
 
     for round_key, round_info in items:
         if not isinstance(round_info, Mapping):
-            raise ValueError(f"Round summary entry for round {round_key!r} must be a mapping")
+            raise ValueError(
+                f"Round summary entry for round {round_key!r} must be a mapping"
+            )
         try:
             round_id = int(round_key)
         except (TypeError, ValueError):
-            raise ValueError(f"Round summary key must be numeric, got {round_key!r}") from None
+            raise ValueError(
+                f"Round summary key must be numeric, got {round_key!r}"
+            ) from None
 
         status = round_info.get("status")
         if status is None:
@@ -1615,7 +1774,9 @@ def _extract_round_summary(
                 status = "failed"
 
         summary_by_round[round_id] = {
-            "status": _require_value(status, f"stage_outcomes.round_summary[{round_id}].status"),
+            "status": _require_value(
+                status, f"stage_outcomes.round_summary[{round_id}].status"
+            ),
             "start_time": _require_timestamp_value(
                 _pick_first(
                     round_info,
@@ -1644,10 +1805,14 @@ def _extract_round_summary(
         try:
             manifest_rounds.append(int(round_key))
         except (TypeError, ValueError):
-            raise ValueError(f"Transform manifest round key must be numeric, got {round_key!r}") from None
+            raise ValueError(
+                f"Transform manifest round key must be numeric, got {round_key!r}"
+            ) from None
 
     if not manifest_rounds:
-        raise ValueError("Provenance summary requires at least one persisted round in the transform manifest")
+        raise ValueError(
+            "Provenance summary requires at least one persisted round in the transform manifest"
+        )
 
     round_rows: List[Dict[str, Any]] = []
     for round_id in sorted(manifest_rounds):
@@ -1668,7 +1833,9 @@ def _extract_round_summary(
     return round_rows
 
 
-def generate_field_semantics_summary(field_semantics_contract: Mapping[str, Any]) -> str:
+def generate_field_semantics_summary(
+    field_semantics_contract: Mapping[str, Any],
+) -> str:
     declared = _coerce_field_semantics_payload(
         field_semantics_contract.get("declared"),
         field_name="field_semantics_contract.declared",
@@ -1735,17 +1902,11 @@ def generate_field_semantics_summary(field_semantics_contract: Mapping[str, Any]
 
     expected_status = expected.get("status", "unknown")
     if expected_status == "settled":
-        interpretation = (
-            "Field semantics are recorded as settled. Registration and extraction are expected to follow a stable, validated contract."
-        )
+        interpretation = "Field semantics are recorded as settled. Registration and extraction are expected to follow a stable, validated contract."
     elif expected_status == "provisional":
-        interpretation = (
-            "Field semantics are provisional. The current representation/composition contract is a working hypothesis and should remain benchmark-auditable."
-        )
+        interpretation = "Field semantics are provisional. The current representation/composition contract is a working hypothesis and should remain benchmark-auditable."
     else:
-        interpretation = (
-            "Field semantics are unknown. Registration and extraction metadata stay explicit, but semantic confidence is not yet closed."
-        )
+        interpretation = "Field semantics are unknown. Registration and extraction metadata stay explicit, but semantic confidence is not yet closed."
 
     lines.extend(["", "### Interpretation", f"- {interpretation}"])
     return "\n".join(lines)
@@ -1756,9 +1917,15 @@ def build_provenance_summary_markdown(
     manifest_payload: Mapping[Any, Any],
     provenance: Mapping[str, Any],
 ) -> str:
-    runtime_context = _require_mapping(provenance.get("runtime_context"), "runtime_context")
-    execution_envelope = _require_mapping(provenance.get("execution_envelope"), "execution_envelope")
-    release_contract = _require_mapping(provenance.get("release_contract"), "release_contract")
+    runtime_context = _require_mapping(
+        provenance.get("runtime_context"), "runtime_context"
+    )
+    execution_envelope = _require_mapping(
+        provenance.get("execution_envelope"), "execution_envelope"
+    )
+    release_contract = _require_mapping(
+        provenance.get("release_contract"), "release_contract"
+    )
     requested_intent = _require_mapping(
         release_contract.get("requested_intent"),
         "release_contract.requested_intent",
@@ -1793,7 +1960,9 @@ def build_provenance_summary_markdown(
     hardware_context = runtime_context.get("hardware_context")
     if not isinstance(hardware_context, Mapping):
         hardware_context = runtime_context.get("hardware")
-    hardware_context = _require_mapping(hardware_context, "runtime_context.hardware_context")
+    hardware_context = _require_mapping(
+        hardware_context, "runtime_context.hardware_context"
+    )
 
     start_time = _require_timestamp_value(
         _pick_first(
@@ -1825,9 +1994,13 @@ def build_provenance_summary_markdown(
         start_time,
         end_time,
     )
-    execution_timestamp = _pick_first(runtime_context, "execution_timestamp", "recorded_at")
+    execution_timestamp = _pick_first(
+        runtime_context, "execution_timestamp", "recorded_at"
+    )
     if execution_timestamp is not None:
-        execution_timestamp = _require_timestamp_value(execution_timestamp, "runtime_context.execution_timestamp")
+        execution_timestamp = _require_timestamp_value(
+            execution_timestamp, "runtime_context.execution_timestamp"
+        )
 
     cpu_count = _require_first(
         hardware_context,
@@ -1842,8 +2015,14 @@ def build_provenance_summary_markdown(
             "Provenance summary requires runtime_context.hardware_context memory availability metadata"
         )
 
-    config_file = _require_value(config_reference.get("config_file"), "runtime_context.config_reference.config_path")
-    config_hash = _require_value(config_reference.get("config_hash"), "runtime_context.config_reference.config_hash")
+    config_file = _require_value(
+        config_reference.get("config_file"),
+        "runtime_context.config_reference.config_path",
+    )
+    config_hash = _require_value(
+        config_reference.get("config_hash"),
+        "runtime_context.config_reference.config_hash",
+    )
     key_parameters = _require_value(
         config_reference.get("key_parameters"),
         "runtime_context.config_reference.key_parameters",
@@ -1867,16 +2046,29 @@ def build_provenance_summary_markdown(
     if environment_hash is not None:
         lines.append(f"- **Environment Hash**: {_format_scalar(environment_hash)}")
 
-    lines.extend(["", "## Software Versions", "| Component | Version |", "|-----------|---------|"])
+    lines.extend(
+        [
+            "",
+            "## Software Versions",
+            "| Component | Version |",
+            "|-----------|---------|",
+        ]
+    )
     for component, version in software_versions.items():
         lines.append(f"| {component} | {_format_scalar(version)} |")
 
-    lines.extend(["", "## Execution Environment", "| Resource | Value |", "|----------|-------|"])
+    lines.extend(
+        ["", "## Execution Environment", "| Resource | Value |", "|----------|-------|"]
+    )
     lines.append(f"| CPUs Available | {_format_scalar(cpu_count)} |")
     lines.append(f"| Memory Available | {memory_value} |")
-    lines.append(f"| Accelerator | {_format_scalar(execution_envelope.get('accelerator'))} |")
+    lines.append(
+        f"| Accelerator | {_format_scalar(execution_envelope.get('accelerator'))} |"
+    )
 
-    lines.extend(["", "## Backend Configuration", "| Stage | Backend |", "|-------|---------|"])
+    lines.extend(
+        ["", "## Backend Configuration", "| Stage | Backend |", "|-------|---------|"]
+    )
     lines.append(
         f"| Preprocessing | {_format_scalar(execution_envelope.get('preprocessing_backend'))} |"
     )
@@ -1886,19 +2078,51 @@ def build_provenance_summary_markdown(
 
     registration_backend_details = runtime_context.get("registration_backend_details")
     if isinstance(registration_backend_details, Mapping):
-        lines.extend(["", "## Registration Backend Runtime", "| Field | Value |", "|-------|-------|"])
-        lines.append(f"| Mode Status | {_format_scalar(registration_backend_details.get('mode_status'))} |")
-        lines.append(f"| Runtime Path | {_format_scalar(registration_backend_details.get('runtime_path'))} |")
-        lines.append(f"| Runtime Manifest | {_format_scalar(registration_backend_details.get('runtime_manifest'))} |")
-        lines.append(f"| Entry Point | {_format_scalar(registration_backend_details.get('entrypoint'))} |")
-        boundary_summary = registration_backend_details.get("boundary_instrumentation_summary")
+        lines.extend(
+            [
+                "",
+                "## Registration Backend Runtime",
+                "| Field | Value |",
+                "|-------|-------|",
+            ]
+        )
+        lines.append(
+            f"| Mode Status | {_format_scalar(registration_backend_details.get('mode_status'))} |"
+        )
+        lines.append(
+            f"| Runtime Path | {_format_scalar(registration_backend_details.get('runtime_path'))} |"
+        )
+        lines.append(
+            f"| Runtime Manifest | {_format_scalar(registration_backend_details.get('runtime_manifest'))} |"
+        )
+        lines.append(
+            f"| Entry Point | {_format_scalar(registration_backend_details.get('entrypoint'))} |"
+        )
+        boundary_summary = registration_backend_details.get(
+            "boundary_instrumentation_summary"
+        )
         if isinstance(boundary_summary, Mapping):
             aggregate_seam_costs = boundary_summary.get("aggregate_seam_costs_ms")
-            session_lifecycle_summary = boundary_summary.get("session_lifecycle_summary")
-            lines.extend(["", "### Registration Boundary Instrumentation", "| Field | Value |", "|-------|-------|"])
-            lines.append(f"| Call Count | {_format_scalar(boundary_summary.get('call_count'))} |")
-            lines.append(f"| Engine Reused Calls | {_format_scalar(boundary_summary.get('engine_reused_calls'))} |")
-            lines.append(f"| Total Boundary Duration (ms) | {_format_scalar(boundary_summary.get('total_duration_ms'))} |")
+            session_lifecycle_summary = boundary_summary.get(
+                "session_lifecycle_summary"
+            )
+            lines.extend(
+                [
+                    "",
+                    "### Registration Boundary Instrumentation",
+                    "| Field | Value |",
+                    "|-------|-------|",
+                ]
+            )
+            lines.append(
+                f"| Call Count | {_format_scalar(boundary_summary.get('call_count'))} |"
+            )
+            lines.append(
+                f"| Engine Reused Calls | {_format_scalar(boundary_summary.get('engine_reused_calls'))} |"
+            )
+            lines.append(
+                f"| Total Boundary Duration (ms) | {_format_scalar(boundary_summary.get('total_duration_ms'))} |"
+            )
             if isinstance(aggregate_seam_costs, Mapping):
                 for field_name in (
                     "engine_bootstrap_ms",
@@ -1914,11 +2138,26 @@ def build_provenance_summary_markdown(
                     )
             if isinstance(session_lifecycle_summary, Mapping):
                 aggregate_counts = session_lifecycle_summary.get("aggregate_counts")
-                aggregate_timing_ms = session_lifecycle_summary.get("aggregate_timing_ms")
-                lines.extend(["", "### Registration Session Lifecycle", "| Field | Value |", "|-------|-------|"])
-                lines.append(f"| Session Count | {_format_scalar(session_lifecycle_summary.get('session_count'))} |")
-                lines.append(f"| Sessions With Bootstrap | {_format_scalar(session_lifecycle_summary.get('sessions_with_bootstrap'))} |")
-                lines.append(f"| Sessions With Reuse | {_format_scalar(session_lifecycle_summary.get('sessions_with_reuse'))} |")
+                aggregate_timing_ms = session_lifecycle_summary.get(
+                    "aggregate_timing_ms"
+                )
+                lines.extend(
+                    [
+                        "",
+                        "### Registration Session Lifecycle",
+                        "| Field | Value |",
+                        "|-------|-------|",
+                    ]
+                )
+                lines.append(
+                    f"| Session Count | {_format_scalar(session_lifecycle_summary.get('session_count'))} |"
+                )
+                lines.append(
+                    f"| Sessions With Bootstrap | {_format_scalar(session_lifecycle_summary.get('sessions_with_bootstrap'))} |"
+                )
+                lines.append(
+                    f"| Sessions With Reuse | {_format_scalar(session_lifecycle_summary.get('sessions_with_reuse'))} |"
+                )
                 lines.append(
                     f"| Sessions With Teardown Warning | {_format_scalar(session_lifecycle_summary.get('sessions_with_teardown_warning'))} |"
                 )
@@ -1932,7 +2171,9 @@ def build_provenance_summary_markdown(
                         "teardown_count",
                         "teardown_warning_count",
                     ):
-                        lines.append(f"| {field_name} | {_format_scalar(aggregate_counts.get(field_name))} |")
+                        lines.append(
+                            f"| {field_name} | {_format_scalar(aggregate_counts.get(field_name))} |"
+                        )
                 if isinstance(aggregate_timing_ms, Mapping):
                     for field_name in (
                         "configure_environment_ms",
@@ -1944,7 +2185,9 @@ def build_provenance_summary_markdown(
                         "engine_bootstrap_ms",
                         "teardown_ms",
                     ):
-                        lines.append(f"| {field_name} | {_format_scalar(aggregate_timing_ms.get(field_name))} |")
+                        lines.append(
+                            f"| {field_name} | {_format_scalar(aggregate_timing_ms.get(field_name))} |"
+                        )
 
     declared_capabilities = _require_value(
         registration_profile.get("declared_transform_capabilities"),
@@ -1979,36 +2222,57 @@ def build_provenance_summary_markdown(
             tile_index = round_scope_metadata.get("tile_index")
             if isinstance(tile_grid_shape, tuple) and tile_index is not None:
                 total_tiles = int(tile_grid_shape[0] * tile_grid_shape[1])
-                lines.append(f"| Tile Index | {_format_scalar(f'{tile_index}/{total_tiles}')} |")
+                lines.append(
+                    f"| Tile Index | {_format_scalar(f'{tile_index}/{total_tiles}')} |"
+                )
 
     if scope_valid:
-        scope_narrative = (
-            f"Registration requested {requested_scope_mode} scope and delivered {delivered_coverage}; extraction can treat this artifact as scope-valid."
-        )
+        scope_narrative = f"Registration requested {requested_scope_mode} scope and delivered {delivered_coverage}; extraction can treat this artifact as scope-valid."
     else:
-        scope_narrative = (
-            f"Registration requested {requested_scope_mode} scope but delivered {delivered_coverage}; this artifact is not valid evidence for the requested scope."
+        scope_narrative = f"Registration requested {requested_scope_mode} scope but delivered {delivered_coverage}; this artifact is not valid evidence for the requested scope."
+    if (
+        round_scope_metadata is not None
+        and round_scope_metadata["coverage_mode"] == "tile_local"
+    ):
+        scope_narrative += (
+            f" Runtime tile coverage is {_format_scope_region(round_scope_metadata)}."
         )
-    if round_scope_metadata is not None and round_scope_metadata["coverage_mode"] == "tile_local":
-        scope_narrative += f" Runtime tile coverage is {_format_scope_region(round_scope_metadata)}."
     lines.extend(["", "### Scope Narrative", f"- {scope_narrative}"])
 
     lines.extend(["", "## Release Contract", "| Field | Value |", "|-------|-------|"])
-    lines.append(f"| Scope Mode | {_format_scalar(requested_intent.get('scope_mode'))} |")
+    lines.append(
+        f"| Scope Mode | {_format_scalar(requested_intent.get('scope_mode'))} |"
+    )
     lines.append(
         f"| Transform Application Mode | {_format_scalar(requested_intent.get('transform_application_mode'))} |"
     )
-    lines.append(f"| Application Intent | {_format_scalar(requested_intent.get('application_intent'))} |")
+    lines.append(
+        f"| Application Intent | {_format_scalar(requested_intent.get('application_intent'))} |"
+    )
     backend_mode_status = requested_intent.get("backend_mode_status")
     if backend_mode_status is not None:
         lines.append(f"| Backend Mode Status | {_format_scalar(backend_mode_status)} |")
-    lines.append(f"| Local Acceptance Mode | {_format_scalar(requested_intent.get('local_acceptance_mode'))} |")
-    lines.append(f"| Persisted final_corr Metric | {_format_scalar(requested_intent.get('final_corr_metric'))} |")
-    lines.append(f"| final_corr Diagnostic Only | {_format_scalar(requested_intent.get('final_corr_diagnostic_only'))} |")
-    lines.append(f"| final_corr Release Gate | {_format_scalar(requested_intent.get('final_corr_release_gate'))} |")
-    lines.append(f"| Registration Profile | {_format_scalar(registration_profile.get('name'))} |")
-    lines.append(f"| Declared Transform Capability | {_format_scalar(declared_capabilities)} |")
-    lines.append(f"| Delivered Transform Capability | {_format_scalar(delivered_capabilities)} |")
+    lines.append(
+        f"| Local Acceptance Mode | {_format_scalar(requested_intent.get('local_acceptance_mode'))} |"
+    )
+    lines.append(
+        f"| Persisted final_corr Metric | {_format_scalar(requested_intent.get('final_corr_metric'))} |"
+    )
+    lines.append(
+        f"| final_corr Diagnostic Only | {_format_scalar(requested_intent.get('final_corr_diagnostic_only'))} |"
+    )
+    lines.append(
+        f"| final_corr Release Gate | {_format_scalar(requested_intent.get('final_corr_release_gate'))} |"
+    )
+    lines.append(
+        f"| Registration Profile | {_format_scalar(registration_profile.get('name'))} |"
+    )
+    lines.append(
+        f"| Declared Transform Capability | {_format_scalar(declared_capabilities)} |"
+    )
+    lines.append(
+        f"| Delivered Transform Capability | {_format_scalar(delivered_capabilities)} |"
+    )
     lines.append(f"| Release Status | {_format_scalar(release_status)} |")
 
     matlab_stage_contracts = requested_intent.get("matlab_stage_contracts")
@@ -2021,7 +2285,12 @@ def build_provenance_summary_markdown(
                 "|-------|-----------------|------------------|----------------|------------------|--------------------|------------------------|",
             ]
         )
-        for stage_name in ("preprocessing", "registration", "spot_finding", "extraction"):
+        for stage_name in (
+            "preprocessing",
+            "registration",
+            "spot_finding",
+            "extraction",
+        ):
             contract = matlab_stage_contracts.get(stage_name)
             if not isinstance(contract, Mapping):
                 continue
@@ -2032,7 +2301,9 @@ def build_provenance_summary_markdown(
                     requested=_format_scalar(contract.get("matlab_requested")),
                     status=_format_scalar(contract.get("current_support_status")),
                     failure_contract=_format_scalar(contract.get("failure_contract")),
-                    promotion_blockers=_format_scalar(contract.get("promotion_blockers")),
+                    promotion_blockers=_format_scalar(
+                        contract.get("promotion_blockers")
+                    ),
                     artifacts=_format_scalar(contract.get("python_owned_artifacts")),
                 )
             )
@@ -2054,20 +2325,30 @@ def build_provenance_summary_markdown(
         ]
     )
 
-    lines.extend(["", *generate_field_semantics_summary(field_semantics_contract).splitlines()])
+    lines.extend(
+        ["", *generate_field_semantics_summary(field_semantics_contract).splitlines()]
+    )
 
     gate0 = release_gate.get("gate0")
     if isinstance(gate0, Mapping):
-        lines.extend(["", "## Gate 0 Contract", "| Check | Value |", "|-------|-------|"])
+        lines.extend(
+            ["", "## Gate 0 Contract", "| Check | Value |", "|-------|-------|"]
+        )
         lines.append(f"| Required | {_format_scalar(gate0.get('required'))} |")
         lines.append(f"| Passed | {_format_scalar(gate0.get('passed'))} |")
-        lines.append(f"| Sidecar Storage | {_format_scalar(gate0.get('sidecar_storage'))} |")
+        lines.append(
+            f"| Sidecar Storage | {_format_scalar(gate0.get('sidecar_storage'))} |"
+        )
         lines.append(
             f"| Expected 3D Flow Rounds | {_format_scalar(gate0.get('expected_flow_3d_rounds'))} |"
         )
         lines.append(
             f"| Delivered 3D Flow Rounds | {_format_scalar(gate0.get('delivered_flow_3d_rounds'))} |"
         )
+        if "accepted_global_only_rounds" in gate0:
+            lines.append(
+                f"| Accepted Global-only Rounds | {_format_scalar(gate0.get('accepted_global_only_rounds'))} |"
+            )
         lines.append(
             f"| Missing 3D Flow Rounds | {_format_scalar(gate0.get('missing_flow_3d_rounds'))} |"
         )
@@ -2088,7 +2369,9 @@ def build_provenance_summary_markdown(
     )
 
     if isinstance(key_parameters, Mapping) and key_parameters:
-        lines.extend(["", "### Key Parameters", "| Parameter | Value |", "|-----------|-------|"])
+        lines.extend(
+            ["", "### Key Parameters", "| Parameter | Value |", "|-----------|-------|"]
+        )
         for key, value in key_parameters.items():
             lines.append(f"| {key} | {_format_scalar(value)} |")
     else:

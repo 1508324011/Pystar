@@ -15,6 +15,7 @@ from pystar.runtime_artifacts import (
     ScopeMetadata,
     TransformEntry,
     TransformManifest,
+    is_explicit_global_only_transform,
 )
 
 FloatArray = NDArray[np.float32]
@@ -52,7 +53,9 @@ def _descriptor_payload() -> dict[str, object]:
     }
 
 
-def _round_payload(*, shift_value: float, descriptor: dict[str, object] | None = None) -> dict[str, object]:
+def _round_payload(
+    *, shift_value: float, descriptor: dict[str, object] | None = None
+) -> dict[str, object]:
     flow_3d = _descriptor_payload() if descriptor is None else descriptor
     return {
         "global_shift_3d": [shift_value, shift_value + 1.0, shift_value + 2.0],
@@ -92,10 +95,114 @@ def test_transform_entry_round_trip_preserves_legacy_shape_and_extra_metadata() 
     assert dumped_round_ten_flow == _descriptor_payload()
     assert dumped_payload["_semantics"] == _semantics_payload()
     assert dumped_payload["_scope"] == _tile_scope_payload()
-    np.testing.assert_array_equal(cast(FloatArray, dumped_payload["flow_2d"]), np.ones((2, 3, 4), dtype=np.float32))
+    np.testing.assert_array_equal(
+        cast(FloatArray, dumped_payload["flow_2d"]),
+        np.ones((2, 3, 4), dtype=np.float32),
+    )
 
 
-def test_transform_manifest_round_trip_normalizes_round_key_order_and_preserves_metadata() -> None:
+def test_transform_entry_round_trip_preserves_explicit_global_only_disposition() -> (
+    None
+):
+    payload = _round_payload(shift_value=7.0)
+    payload.update(
+        {
+            "flow_2d": None,
+            "flow_3d": None,
+            "registration_status": "skipped_low_global_corr",
+            "application_policy": "global_only",
+        }
+    )
+
+    entry = TransformEntry.from_legacy(7, payload, field_name="transform round 7")
+    dumped = entry.to_legacy()
+
+    assert entry.registration_status == "skipped_low_global_corr"
+    assert entry.application_policy == "global_only"
+    assert dumped["registration_status"] == "skipped_low_global_corr"
+    assert dumped["application_policy"] == "global_only"
+
+
+@pytest.mark.parametrize("invalid_value", [np.nan, np.inf, -np.inf, 1e100])
+def test_transform_entry_rejects_non_finite_global_shift(
+    invalid_value: float,
+) -> None:
+    payload = _round_payload(shift_value=7.0)
+    payload["global_shift_3d"] = [0.0, invalid_value, 1.0]
+
+    with pytest.raises(ValueError, match="global_shift_3d.*finite"):
+        _ = TransformEntry.from_legacy(7, payload, field_name="transform round 7")
+
+
+def test_transform_entry_rejects_complex_global_shift() -> None:
+    payload = _round_payload(shift_value=7.0)
+    payload["global_shift_3d"] = np.asarray(
+        [0.0 + 0.0j, 1.0 + 2.0j, 2.0 + 0.0j],
+        dtype=np.complex64,
+    )
+
+    with pytest.raises(ValueError, match="global_shift_3d.*real"):
+        _ = TransformEntry.from_legacy(7, payload, field_name="transform round 7")
+
+
+def test_explicit_global_only_marker_requires_finite_global_shift() -> None:
+    payload = _round_payload(shift_value=7.0)
+    payload.update(
+        {
+            "global_shift_3d": [0.0, np.nan, 1.0],
+            "flow_2d": None,
+            "flow_3d": None,
+            "registration_status": "skipped_low_global_corr",
+            "application_policy": "global_only",
+        }
+    )
+
+    assert is_explicit_global_only_transform(payload) is False
+
+
+def test_explicit_global_only_marker_rejects_unrepresentable_integer_shift() -> None:
+    payload = _round_payload(shift_value=7.0)
+    payload.update(
+        {
+            "global_shift_3d": [0, 10**1000, 1],
+            "flow_2d": None,
+            "flow_3d": None,
+            "registration_status": "skipped_low_global_corr",
+            "application_policy": "global_only",
+        }
+    )
+
+    assert is_explicit_global_only_transform(payload) is False
+
+
+@pytest.mark.parametrize(
+    ("registration_status", "application_policy"),
+    [
+        ("skipped_low_global_corr", None),
+        (None, "global_only"),
+        ("no_flow_returned", "global_only"),
+        ("skipped_low_global_corr", "apply_local_flow"),
+    ],
+)
+def test_transform_entry_rejects_incomplete_or_unsupported_disposition_pairs(
+    registration_status: str | None,
+    application_policy: str | None,
+) -> None:
+    payload = _round_payload(shift_value=7.0)
+    payload["flow_2d"] = None
+    payload["flow_3d"] = None
+    if registration_status is not None:
+        payload["registration_status"] = registration_status
+    if application_policy is not None:
+        payload["application_policy"] = application_policy
+
+    with pytest.raises(ValueError, match="registration_status.*application_policy"):
+        _ = TransformEntry.from_legacy(7, payload, field_name="transform round 7")
+
+
+def test_transform_manifest_round_trip_normalizes_round_key_order_and_preserves_metadata() -> (
+    None
+):
     payload = {
         "schema_version": 0,
         "manifest_note": {"keep": "yes"},

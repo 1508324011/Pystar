@@ -21,15 +21,40 @@ LEGACY_SCHEMA_VERSION = 0
 RUNTIME_ARTIFACT_SCHEMA_VERSION = 1
 
 FIELD_SEMANTICS_REPRESENTATIONS = {"residual", "total", "unknown"}
-FIELD_SEMANTICS_COMPOSITIONS = {"sequential_global_then_local", "independent", "unknown"}
+FIELD_SEMANTICS_COMPOSITIONS = {
+    "sequential_global_then_local",
+    "independent",
+    "unknown",
+}
 FIELD_SEMANTICS_STATUSES = {"settled", "provisional", "unknown"}
 
 SCOPE_MODES = {"full_fov", "tile_local"}
 SCOPE_STATUSES = {"valid", "degraded", "invalid"}
 RELEASE_GATE_STATUSES = {"valid", "degraded", "invalid", "debug_only"}
 
+SKIPPED_LOW_GLOBAL_CORR_STATUS = "skipped_low_global_corr"
+GLOBAL_ONLY_APPLICATION_POLICY = "global_only"
+
 _SCHEMA_KEYS = ("schema_version", "_schema_version")
 _MISSING = object()
+
+
+def is_explicit_global_only_transform(transform_data: Mapping[str, object]) -> bool:
+    global_shift_3d = transform_data.get("global_shift_3d", _MISSING)
+    try:
+        _ = parse_global_shift_3d(
+            global_shift_3d,
+            field_name="global_shift_3d",
+        )
+    except ValueError:
+        return False
+    return (
+        transform_data.get("registration_status") == SKIPPED_LOW_GLOBAL_CORR_STATUS
+        and transform_data.get("application_policy") == GLOBAL_ONLY_APPLICATION_POLICY
+        and transform_data.get("is_reference_round") is False
+        and transform_data.get("flow_2d") is None
+        and transform_data.get("flow_3d") is None
+    )
 
 
 def _field_name(name: str | None, default: str) -> str:
@@ -55,21 +80,35 @@ def _coerce_int_tuple(
     return tuple(coerced)
 
 
-def _validate_numeric_vector(value: Any, *, field_name: str, length: int) -> None:
+def parse_global_shift_3d(value: Any, *, field_name: str) -> npt.NDArray[np.float32]:
     if isinstance(value, np.ndarray):
-        if value.shape != (length,):
-            raise ValueError(f"{field_name} must have shape ({length},), got {value.shape}")
+        if value.shape != (3,):
+            raise ValueError(f"{field_name} must have shape (3,), got {value.shape}")
         if not np.issubdtype(value.dtype, np.number):
             raise ValueError(f"{field_name} must contain numeric values")
-        return
+        if np.issubdtype(value.dtype, np.complexfloating):
+            raise ValueError(f"{field_name} must contain real numeric values")
+    else:
+        if not isinstance(value, (list, tuple)):
+            raise ValueError(f"{field_name} must be a numeric vector of length 3")
+        if len(value) != 3:
+            raise ValueError(f"{field_name} must contain 3 numeric values")
+        for item in value:
+            if not isinstance(item, (int, float, np.integer, np.floating)):
+                raise ValueError(
+                    f"{field_name} entries must be real numeric values, got {item!r}"
+                )
 
-    if not isinstance(value, (list, tuple)):
-        raise ValueError(f"{field_name} must be a numeric vector of length {length}")
-    if len(value) != length:
-        raise ValueError(f"{field_name} must contain {length} numeric values")
-    for item in value:
-        if not isinstance(item, (int, float, np.integer, np.floating)):
-            raise ValueError(f"{field_name} entries must be numeric, got {item!r}")
+    try:
+        with np.errstate(over="ignore", invalid="ignore"):
+            parsed = np.asarray(value, dtype=np.float32)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{field_name} must contain real numeric values representable as float32"
+        ) from exc
+    if not bool(np.all(np.isfinite(parsed))):
+        raise ValueError(f"{field_name} entries must be finite")
+    return parsed
 
 
 def _copy_extra(payload: Mapping[str, Any], known_keys: set[str]) -> dict[Any, Any]:
@@ -133,15 +172,21 @@ class FieldSemantics:
             )
 
         recorded_value = payload.get("recorded_at", recorded_at)
-        if recorded_value is not None and (not isinstance(recorded_value, str) or not recorded_value.strip()):
-            raise ValueError(f"{field_name}.recorded_at must be a non-empty string when present")
+        if recorded_value is not None and (
+            not isinstance(recorded_value, str) or not recorded_value.strip()
+        ):
+            raise ValueError(
+                f"{field_name}.recorded_at must be a non-empty string when present"
+            )
 
         return cls(
             representation=str(representation),
             composition=str(composition),
             status=str(status),
             recorded_at=recorded_value,
-            extra=_copy_extra(payload, {"representation", "composition", "status", "recorded_at"}),
+            extra=_copy_extra(
+                payload, {"representation", "composition", "status", "recorded_at"}
+            ),
         )
 
     def to_legacy(self) -> dict[str, Any]:
@@ -177,7 +222,9 @@ class ScopeMetadata:
 
         coverage_mode = payload.get("coverage_mode")
         if coverage_mode not in SCOPE_MODES:
-            raise ValueError(f"{field_name}.coverage_mode must be one of {sorted(SCOPE_MODES)}, got {coverage_mode!r}")
+            raise ValueError(
+                f"{field_name}.coverage_mode must be one of {sorted(SCOPE_MODES)}, got {coverage_mode!r}"
+            )
 
         region_origin_zyx = _coerce_int_tuple(
             payload.get("region_origin_zyx"),
@@ -196,11 +243,17 @@ class ScopeMetadata:
         )
 
         if any(value < 0 for value in region_origin_zyx):
-            raise ValueError(f"{field_name}.region_origin_zyx must contain non-negative integers")
+            raise ValueError(
+                f"{field_name}.region_origin_zyx must contain non-negative integers"
+            )
         if any(value <= 0 for value in region_shape_zyx):
-            raise ValueError(f"{field_name}.region_shape_zyx must contain positive integers")
+            raise ValueError(
+                f"{field_name}.region_shape_zyx must contain positive integers"
+            )
         if any(value <= 0 for value in full_volume_shape_zyx):
-            raise ValueError(f"{field_name}.full_volume_shape_zyx must contain positive integers")
+            raise ValueError(
+                f"{field_name}.full_volume_shape_zyx must contain positive integers"
+            )
 
         for origin, size, full_size, axis_name in zip(
             region_origin_zyx,
@@ -233,11 +286,18 @@ class ScopeMetadata:
                 expected_length=2,
             )
             if any(value <= 0 for value in tile_grid_shape_yx):
-                raise ValueError(f"{field_name}.tile_grid_shape_yx must contain positive integers")
+                raise ValueError(
+                    f"{field_name}.tile_grid_shape_yx must contain positive integers"
+                )
 
             raw_tile_index = payload.get("tile_index")
-            if not isinstance(raw_tile_index, (int, np.integer)) or int(raw_tile_index) <= 0:
-                raise ValueError(f"{field_name}.tile_index must be a positive integer for tile_local coverage")
+            if (
+                not isinstance(raw_tile_index, (int, np.integer))
+                or int(raw_tile_index) <= 0
+            ):
+                raise ValueError(
+                    f"{field_name}.tile_index must be a positive integer for tile_local coverage"
+                )
             tile_index = int(raw_tile_index)
             if tile_index > int(tile_grid_shape_yx[0] * tile_grid_shape_yx[1]):
                 raise ValueError(
@@ -252,14 +312,26 @@ class ScopeMetadata:
 
         return cls(
             coverage_mode=str(coverage_mode),
-            region_origin_zyx=(int(region_origin_zyx[0]), int(region_origin_zyx[1]), int(region_origin_zyx[2])),
-            region_shape_zyx=(int(region_shape_zyx[0]), int(region_shape_zyx[1]), int(region_shape_zyx[2])),
+            region_origin_zyx=(
+                int(region_origin_zyx[0]),
+                int(region_origin_zyx[1]),
+                int(region_origin_zyx[2]),
+            ),
+            region_shape_zyx=(
+                int(region_shape_zyx[0]),
+                int(region_shape_zyx[1]),
+                int(region_shape_zyx[2]),
+            ),
             full_volume_shape_zyx=(
                 int(full_volume_shape_zyx[0]),
                 int(full_volume_shape_zyx[1]),
                 int(full_volume_shape_zyx[2]),
             ),
-            tile_grid_shape_yx=(None if tile_grid_shape_yx is None else (int(tile_grid_shape_yx[0]), int(tile_grid_shape_yx[1]))),
+            tile_grid_shape_yx=(
+                None
+                if tile_grid_shape_yx is None
+                else (int(tile_grid_shape_yx[0]), int(tile_grid_shape_yx[1]))
+            ),
             tile_index=tile_index,
             extra=extra,
         )
@@ -291,7 +363,9 @@ class ScopeMetadata:
         )
         if self.coverage_mode == "tile_local":
             if self.tile_grid_shape_yx is None or self.tile_index is None:
-                raise ValueError("tile_local scope requires tile_grid_shape_yx and tile_index")
+                raise ValueError(
+                    "tile_local scope requires tile_grid_shape_yx and tile_index"
+                )
             payload["tile_grid_shape_yx"] = list(self.tile_grid_shape_yx)
             payload["tile_index"] = int(self.tile_index)
         else:
@@ -313,34 +387,46 @@ class Flow3DSidecarDescriptor:
     extra: dict[Any, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_legacy(cls, payload: Any, *, field_name: str = "flow_3d") -> "Flow3DSidecarDescriptor":
+    def from_legacy(
+        cls, payload: Any, *, field_name: str = "flow_3d"
+    ) -> "Flow3DSidecarDescriptor":
         if not isinstance(payload, Mapping):
             raise ValueError(f"{field_name} sidecar descriptor must be a mapping")
 
         storage = payload.get("storage")
         if storage != FLOW_3D_SIDECAR_STORAGE:
-            raise ValueError(f"{field_name}.storage must be {FLOW_3D_SIDECAR_STORAGE!r}, got {storage!r}")
+            raise ValueError(
+                f"{field_name}.storage must be {FLOW_3D_SIDECAR_STORAGE!r}, got {storage!r}"
+            )
 
         path = payload.get("path")
         if not isinstance(path, str) or not path.strip():
             raise ValueError(f"{field_name}.path must be a non-empty sidecar filename")
         if path in {".", ".."} or path.startswith("/") or "/" in path or "\\" in path:
-            raise ValueError(f"{field_name}.path must be a direct filename under transforms/: {path}")
+            raise ValueError(
+                f"{field_name}.path must be a direct filename under transforms/: {path}"
+            )
 
         shape = None
         raw_shape = payload.get("shape")
         if raw_shape is not None:
             shape = _coerce_int_tuple(raw_shape, field_name=f"{field_name}.shape")
             if len(shape) != 4:
-                raise ValueError(f"{field_name}.shape must describe 4D [3, Z, Y, X] data")
+                raise ValueError(
+                    f"{field_name}.shape must describe 4D [3, Z, Y, X] data"
+                )
             if shape[0] != 3:
-                raise ValueError(f"{field_name}.shape first dimension must contain 3 displacement components")
+                raise ValueError(
+                    f"{field_name}.shape first dimension must contain 3 displacement components"
+                )
             if any(value <= 0 for value in shape):
                 raise ValueError(f"{field_name}.shape must contain positive integers")
 
         dtype = payload.get("dtype")
         if dtype is not None and (not isinstance(dtype, str) or not dtype.strip()):
-            raise ValueError(f"{field_name}.dtype must be a non-empty string when present")
+            raise ValueError(
+                f"{field_name}.dtype must be a non-empty string when present"
+            )
 
         return cls(
             storage=str(storage),
@@ -375,6 +461,8 @@ class TransformEntry:
     field_semantics: FieldSemantics = field(default_factory=FieldSemantics.unknown)
     scope: ScopeMetadata | None = None
     backend_metadata: Any = _MISSING
+    registration_status: str | None = None
+    application_policy: str | None = None
     user_metadata: dict[str, Any] = field(default_factory=dict)
     extra: dict[Any, Any] = field(default_factory=dict)
 
@@ -398,33 +486,75 @@ class TransformEntry:
             round_id = None
 
         global_shift_3d = payload["global_shift_3d"]
-        _validate_numeric_vector(global_shift_3d, field_name=f"{name}.global_shift_3d", length=3)
+        _ = parse_global_shift_3d(
+            global_shift_3d,
+            field_name=f"{name}.global_shift_3d",
+        )
 
         flow_3d = payload.get("flow_3d")
         if isinstance(flow_3d, Mapping):
-            flow_3d = Flow3DSidecarDescriptor.from_legacy(flow_3d, field_name=f"{name}.flow_3d")
+            flow_3d = Flow3DSidecarDescriptor.from_legacy(
+                flow_3d, field_name=f"{name}.flow_3d"
+            )
         elif isinstance(flow_3d, np.ndarray):
             if flow_3d.ndim != 4:
-                raise ValueError(f"{name}.flow_3d ndarray must be 4D [3, Z, Y, X], got shape {flow_3d.shape}")
+                raise ValueError(
+                    f"{name}.flow_3d ndarray must be 4D [3, Z, Y, X], got shape {flow_3d.shape}"
+                )
             if flow_3d.shape[0] != 3:
-                raise ValueError(f"{name}.flow_3d first dimension must contain 3 displacement components")
+                raise ValueError(
+                    f"{name}.flow_3d first dimension must contain 3 displacement components"
+                )
         elif flow_3d is not None:
-            raise ValueError(f"{name}.flow_3d must be None, ndarray, or sidecar descriptor mapping")
+            raise ValueError(
+                f"{name}.flow_3d must be None, ndarray, or sidecar descriptor mapping"
+            )
 
         flow_2d = payload.get("flow_2d")
         if isinstance(flow_2d, np.ndarray):
             if flow_2d.ndim != 3:
-                raise ValueError(f"{name}.flow_2d ndarray must be 3D [2, Y, X], got shape {flow_2d.shape}")
+                raise ValueError(
+                    f"{name}.flow_2d ndarray must be 3D [2, Y, X], got shape {flow_2d.shape}"
+                )
             if flow_2d.shape[0] != 2:
-                raise ValueError(f"{name}.flow_2d first dimension must contain 2 displacement components")
+                raise ValueError(
+                    f"{name}.flow_2d first dimension must contain 2 displacement components"
+                )
         elif flow_2d is not None:
             raise ValueError(f"{name}.flow_2d must be None or ndarray")
 
-        scope_payload = payload.get("_scope")
-        scope = None if scope_payload is None else ScopeMetadata.from_legacy(scope_payload, field_name=f"{name}._scope")
-        semantics = FieldSemantics.from_legacy(payload.get("_semantics"), field_name=f"{name}._semantics")
+        registration_status = payload.get("registration_status", _MISSING)
+        application_policy = payload.get("application_policy", _MISSING)
+        disposition_absent = (
+            registration_status is _MISSING and application_policy is _MISSING
+        )
+        disposition_is_global_only = (
+            registration_status == SKIPPED_LOW_GLOBAL_CORR_STATUS
+            and application_policy == GLOBAL_ONLY_APPLICATION_POLICY
+            and payload.get("is_reference_round") is False
+            and flow_2d is None
+            and flow_3d is None
+        )
+        if not disposition_absent and not disposition_is_global_only:
+            raise ValueError(
+                f"{name}.registration_status and {name}.application_policy must be absent or identify "
+                "a non-reference skipped_low_global_corr/global_only transform with no local flow"
+            )
 
-        user_metadata = payload.get("user_metadata", payload.get("_user_metadata", payload.get("_user_meta", {})))
+        scope_payload = payload.get("_scope")
+        scope = (
+            None
+            if scope_payload is None
+            else ScopeMetadata.from_legacy(scope_payload, field_name=f"{name}._scope")
+        )
+        semantics = FieldSemantics.from_legacy(
+            payload.get("_semantics"), field_name=f"{name}._semantics"
+        )
+
+        user_metadata = payload.get(
+            "user_metadata",
+            payload.get("_user_metadata", payload.get("_user_meta", {})),
+        )
         if user_metadata is None:
             user_metadata = {}
         if not isinstance(user_metadata, Mapping):
@@ -441,6 +571,8 @@ class TransformEntry:
             "_semantics",
             "_scope",
             "backend_metadata",
+            "registration_status",
+            "application_policy",
             "user_metadata",
             "_user_metadata",
             "_user_meta",
@@ -457,6 +589,12 @@ class TransformEntry:
             field_semantics=semantics,
             scope=scope,
             backend_metadata=payload.get("backend_metadata", _MISSING),
+            registration_status=None
+            if registration_status is _MISSING
+            else str(registration_status),
+            application_policy=None
+            if application_policy is _MISSING
+            else str(application_policy),
             user_metadata=dict(user_metadata),
             extra=_copy_extra(payload, known),
         )
@@ -467,7 +605,11 @@ class TransformEntry:
         if self.global_corr is not _MISSING:
             payload["global_corr"] = self.global_corr
         payload["flow_2d"] = self.flow_2d
-        payload["flow_3d"] = self.flow_3d.to_legacy() if isinstance(self.flow_3d, Flow3DSidecarDescriptor) else self.flow_3d
+        payload["flow_3d"] = (
+            self.flow_3d.to_legacy()
+            if isinstance(self.flow_3d, Flow3DSidecarDescriptor)
+            else self.flow_3d
+        )
         if self.final_corr is not _MISSING:
             payload["final_corr"] = self.final_corr
         if self.is_reference_round is not _MISSING:
@@ -476,6 +618,10 @@ class TransformEntry:
             payload["round_id"] = self.round_id_value
         if self.backend_metadata is not _MISSING:
             payload["backend_metadata"] = self.backend_metadata
+        if self.registration_status is not None:
+            payload["registration_status"] = self.registration_status
+        if self.application_policy is not None:
+            payload["application_policy"] = self.application_policy
         if self.user_metadata:
             payload["user_metadata"] = dict(self.user_metadata)
         payload["_semantics"] = self.field_semantics.to_legacy()
@@ -517,20 +663,33 @@ class ReleaseContract:
             if missing:
                 raise ValueError(f"{field_name} is missing required fields: {missing}")
 
-            for key in ("requested_intent", "delivered_capability", "field_semantics_contract", "release_gate"):
+            for key in (
+                "requested_intent",
+                "delivered_capability",
+                "field_semantics_contract",
+                "release_gate",
+            ):
                 if not isinstance(contract.get(key), Mapping):
                     raise ValueError(f"{field_name}.{key} must be a mapping")
 
         requested_scope_mode = contract.get("requested_scope_mode")
         if requested_scope_mode is not None and requested_scope_mode not in SCOPE_MODES:
-            raise ValueError(f"{field_name}.requested_scope_mode must be one of {sorted(SCOPE_MODES)}")
+            raise ValueError(
+                f"{field_name}.requested_scope_mode must be one of {sorted(SCOPE_MODES)}"
+            )
         delivered_coverage = contract.get("delivered_coverage")
         if delivered_coverage is not None and delivered_coverage not in SCOPE_MODES:
-            raise ValueError(f"{field_name}.delivered_coverage must be one of {sorted(SCOPE_MODES)}")
+            raise ValueError(
+                f"{field_name}.delivered_coverage must be one of {sorted(SCOPE_MODES)}"
+            )
         scope_status = contract.get("scope_status")
         if scope_status is not None and scope_status not in SCOPE_STATUSES:
-            raise ValueError(f"{field_name}.scope_status must be one of {sorted(SCOPE_STATUSES)}")
-        if "scope_valid" in contract and not isinstance(contract.get("scope_valid"), bool):
+            raise ValueError(
+                f"{field_name}.scope_status must be one of {sorted(SCOPE_STATUSES)}"
+            )
+        if "scope_valid" in contract and not isinstance(
+            contract.get("scope_valid"), bool
+        ):
             raise ValueError(f"{field_name}.scope_valid must be a boolean")
 
         release_gate = contract.get("release_gate")
@@ -539,7 +698,9 @@ class ReleaseContract:
                 raise ValueError(f"{field_name}.release_gate must be a mapping")
             status = release_gate.get("status")
             if status is not None and status not in RELEASE_GATE_STATUSES:
-                raise ValueError(f"{field_name}.release_gate.status must be one of {sorted(RELEASE_GATE_STATUSES)}")
+                raise ValueError(
+                    f"{field_name}.release_gate.status must be one of {sorted(RELEASE_GATE_STATUSES)}"
+                )
 
         return cls(payload=contract)
 
@@ -569,7 +730,9 @@ class TransformManifest:
         validate_release_contract: bool = False,
     ) -> "TransformManifest":
         if not isinstance(payload, Mapping):
-            raise ValueError(f"Transform manifest must be a mapping, got {type(payload)}")
+            raise ValueError(
+                f"Transform manifest must be a mapping, got {type(payload)}"
+            )
 
         schema_key = None
         schema_version = LEGACY_SCHEMA_VERSION
@@ -582,7 +745,9 @@ class TransformManifest:
                 schema_version = int(raw_version)
                 break
         if schema_version < LEGACY_SCHEMA_VERSION:
-            raise ValueError(f"Unsupported negative transform manifest schema_version: {schema_version}")
+            raise ValueError(
+                f"Unsupported negative transform manifest schema_version: {schema_version}"
+            )
 
         entries: list[TransformEntry] = []
         metadata: dict[Any, Any] = {}
@@ -617,7 +782,12 @@ class TransformManifest:
 
             metadata[key] = value
 
-        entries.sort(key=lambda entry: (entry.round_id is None, -1 if entry.round_id is None else entry.round_id))
+        entries.sort(
+            key=lambda entry: (
+                entry.round_id is None,
+                -1 if entry.round_id is None else entry.round_id,
+            )
+        )
         return cls(
             fov_id=fov_id,
             entries=tuple(entries),
@@ -629,7 +799,9 @@ class TransformManifest:
             user_metadata=user_metadata,
         )
 
-    def to_legacy(self, *, include_schema_version: bool | None = None) -> dict[Any, Any]:
+    def to_legacy(
+        self, *, include_schema_version: bool | None = None
+    ) -> dict[Any, Any]:
         payload: dict[Any, Any] = {}
         if include_schema_version is None:
             include_schema_version = self.schema_key is not None
@@ -639,7 +811,9 @@ class TransformManifest:
         payload.update(self.metadata)
         for entry in self.entries:
             if entry.round_id is None:
-                raise ValueError("Cannot dump TransformEntry with non-numeric legacy round key")
+                raise ValueError(
+                    "Cannot dump TransformEntry with non-numeric legacy round key"
+                )
             payload[int(entry.round_id)] = entry.to_legacy()
 
         if self.user_metadata:

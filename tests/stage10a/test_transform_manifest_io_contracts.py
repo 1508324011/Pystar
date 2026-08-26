@@ -62,7 +62,9 @@ def _build_round_transform(
     is_reference_round: bool = False,
 ) -> dict[str, object]:
     return {
-        "global_shift_3d": np.asarray([round_id, round_id + 1, round_id + 2], dtype=np.float32),
+        "global_shift_3d": np.asarray(
+            [round_id, round_id + 1, round_id + 2], dtype=np.float32
+        ),
         "global_corr": 0.9 + (round_id * 0.001),
         "flow_2d": None,
         "flow_3d": flow_3d,
@@ -76,7 +78,7 @@ def _build_round_transform(
     }
 
 
-def _build_transform_bundle(flow_3d: FloatArray) -> dict[object, object]:
+def _build_transform_bundle(flow_3d: FloatArray | None) -> dict[object, object]:
     return {
         "manifest_note": {"keep": "yes"},
         1: _build_round_transform(1, flow_3d=None, is_reference_round=True),
@@ -116,7 +118,9 @@ def _build_minimal_config(
         local_method=local_method,
     )
     preprocessing = SimpleNamespace(
-        sequence=[SimpleNamespace(method="synthetic_clean", provider=preprocessing_provider)]
+        sequence=[
+            SimpleNamespace(method="synthetic_clean", provider=preprocessing_provider)
+        ]
     )
     pipeline = SimpleNamespace(
         scope_mode="full_fov",
@@ -143,20 +147,26 @@ def _build_minimal_config(
     )
     pipeline.registration_provider_mode = lambda: (
         "native_only"
-        if registration.global_provider == "native" and registration.local_provider in {None, "native"}
+        if registration.global_provider == "native"
+        and registration.local_provider in {None, "native"}
         else "matlab_only"
-        if registration.global_provider == "matlab" and registration.local_provider in {None, "matlab"}
+        if registration.global_provider == "matlab"
+        and registration.local_provider in {None, "matlab"}
         else "mixed"
     )
     pipeline.uses_matlab_preprocessing = lambda: any(
         step.provider == "matlab" for step in pipeline.preprocessing.sequence
     )
-    pipeline.uses_matlab_spot_finding = lambda: pipeline.spot_finding.provider == "matlab"
+    pipeline.uses_matlab_spot_finding = lambda: (
+        pipeline.spot_finding.provider == "matlab"
+    )
     pipeline.uses_matlab_extraction = lambda: pipeline.extraction.provider == "matlab"
     return cast(ExperimentConfig, cast(object, SimpleNamespace(pipeline=pipeline)))
 
 
-def _build_valid_provenance(base_dir: Path, transforms: ManifestPayload) -> dict[str, object]:
+def _build_valid_provenance(
+    base_dir: Path, transforms: ManifestPayload
+) -> dict[str, object]:
     cfg = _build_minimal_config(output_dir=base_dir)
     release_contract = build_release_contract(cfg, transforms)
     stage_outcomes = cast(
@@ -230,7 +240,9 @@ def _requested_intent(contract: dict[str, object]) -> dict[str, object]:
     return cast(dict[str, object], contract["requested_intent"])
 
 
-def _assert_image_warp_contract_accepted_by_signal_miner(contract: dict[str, object]) -> None:
+def _assert_image_warp_contract_accepted_by_signal_miner(
+    contract: dict[str, object],
+) -> None:
     miner = cast(SignalMiner, SignalMiner.__new__(SignalMiner))
     miner._validate_image_warp_contract(
         FOV_ID,
@@ -238,7 +250,9 @@ def _assert_image_warp_contract_accepted_by_signal_miner(contract: dict[str, obj
     )
 
 
-def test_release_contract_all_matlab_image_warp_can_be_valid_when_artifacts_validate(tmp_path: Path) -> None:
+def test_release_contract_all_matlab_image_warp_can_be_valid_when_artifacts_validate(
+    tmp_path: Path,
+) -> None:
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     transforms = _build_transform_bundle(flow_3d)
     cfg = _build_minimal_config(
@@ -254,8 +268,12 @@ def test_release_contract_all_matlab_image_warp_can_be_valid_when_artifacts_vali
     gate = _release_gate(contract)
     requested_intent = _requested_intent(contract)
     execution_envelope = cast(dict[str, object], requested_intent["execution_envelope"])
-    registration_profile = cast(dict[str, object], requested_intent["registration_profile"])
-    stage_contracts = cast(dict[str, dict[str, object]], requested_intent["matlab_stage_contracts"])
+    registration_profile = cast(
+        dict[str, object], requested_intent["registration_profile"]
+    )
+    stage_contracts = cast(
+        dict[str, dict[str, object]], requested_intent["matlab_stage_contracts"]
+    )
 
     assert gate["status"] == "valid"
     assert gate["reasons"] == []
@@ -263,16 +281,24 @@ def test_release_contract_all_matlab_image_warp_can_be_valid_when_artifacts_vali
     assert execution_envelope["preprocessing_backend"] == "matlab_extracted"
     assert execution_envelope["registration_backend"] == "matlab_extracted"
     assert registration_profile["supports_image_warp_mainline"] is True
-    assert registration_profile["declared_transform_capabilities"] == ["global_shift_3d", "flow_3d"]
+    assert registration_profile["declared_transform_capabilities"] == [
+        "global_shift_3d",
+        "flow_3d",
+    ]
     for stage_name in ("preprocessing", "registration", "spot_finding", "extraction"):
         assert stage_contracts[stage_name]["matlab_requested"] is True
-        assert stage_contracts[stage_name]["current_support_status"] == "artifact_contract_supported"
+        assert (
+            stage_contracts[stage_name]["current_support_status"]
+            == "artifact_contract_supported"
+        )
         assert stage_contracts[stage_name]["promotion_blockers"] == []
 
     _assert_image_warp_contract_accepted_by_signal_miner(contract)
 
 
-def test_release_contract_mixed_matlab_provider_image_warp_can_be_valid_when_artifacts_validate(tmp_path: Path) -> None:
+def test_release_contract_mixed_matlab_provider_image_warp_can_be_valid_when_artifacts_validate(
+    tmp_path: Path,
+) -> None:
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     transforms = _build_transform_bundle(flow_3d)
     cfg = _build_minimal_config(
@@ -285,19 +311,26 @@ def test_release_contract_mixed_matlab_provider_image_warp_can_be_valid_when_art
     gate = _release_gate(contract)
     requested_intent = _requested_intent(contract)
     execution_envelope = cast(dict[str, object], requested_intent["execution_envelope"])
-    stage_contracts = cast(dict[str, dict[str, object]], requested_intent["matlab_stage_contracts"])
+    stage_contracts = cast(
+        dict[str, dict[str, object]], requested_intent["matlab_stage_contracts"]
+    )
 
     assert gate["status"] == "valid"
     assert gate["reasons"] == []
     assert execution_envelope["registration_backend"] == "provider_dispatch"
     assert stage_contracts["registration"]["matlab_requested"] is True
-    assert stage_contracts["registration"]["current_support_status"] == "artifact_contract_supported"
+    assert (
+        stage_contracts["registration"]["current_support_status"]
+        == "artifact_contract_supported"
+    )
     assert stage_contracts["registration"]["promotion_blockers"] == []
 
     _assert_image_warp_contract_accepted_by_signal_miner(contract)
 
 
-def test_release_contract_rejects_unsupported_matlab_local_method_loudly(tmp_path: Path) -> None:
+def test_release_contract_rejects_unsupported_matlab_local_method_loudly(
+    tmp_path: Path,
+) -> None:
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     cfg = _build_minimal_config(
         output_dir=tmp_path,
@@ -306,11 +339,15 @@ def test_release_contract_rejects_unsupported_matlab_local_method_loudly(tmp_pat
         local_method="optical_flow",
     )
 
-    with pytest.raises(ValueError, match="registration.local.provider='matlab'.*demons_3d"):
+    with pytest.raises(
+        ValueError, match="registration.local.provider='matlab'.*demons_3d"
+    ):
         _ = build_release_contract(cfg, _build_transform_bundle(flow_3d))
 
 
-def test_release_contract_matlab_spot_finding_and_extraction_do_not_force_debug_only(tmp_path: Path) -> None:
+def test_release_contract_matlab_spot_finding_and_extraction_do_not_force_debug_only(
+    tmp_path: Path,
+) -> None:
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     cfg = _build_minimal_config(
         output_dir=tmp_path,
@@ -318,10 +355,14 @@ def test_release_contract_matlab_spot_finding_and_extraction_do_not_force_debug_
         extraction_provider="matlab",
     )
 
-    contract = cast(dict[str, object], build_release_contract(cfg, _build_transform_bundle(flow_3d)))
+    contract = cast(
+        dict[str, object], build_release_contract(cfg, _build_transform_bundle(flow_3d))
+    )
     gate = _release_gate(contract)
     requested_intent = _requested_intent(contract)
-    stage_contracts = cast(dict[str, dict[str, object]], requested_intent["matlab_stage_contracts"])
+    stage_contracts = cast(
+        dict[str, dict[str, object]], requested_intent["matlab_stage_contracts"]
+    )
 
     assert gate["status"] == "valid"
     assert gate["reasons"] == []
@@ -331,13 +372,18 @@ def test_release_contract_matlab_spot_finding_and_extraction_do_not_force_debug_
     assert stage_contracts["registration"]["matlab_requested"] is False
     for stage_name in ("spot_finding", "extraction"):
         assert stage_contracts[stage_name]["matlab_requested"] is True
-        assert stage_contracts[stage_name]["current_support_status"] == "artifact_contract_supported"
+        assert (
+            stage_contracts[stage_name]["current_support_status"]
+            == "artifact_contract_supported"
+        )
         assert stage_contracts[stage_name]["promotion_blockers"] == []
 
     _assert_image_warp_contract_accepted_by_signal_miner(contract)
 
 
-def test_release_contract_invalid_matlab_image_warp_artifacts_remain_non_valid(tmp_path: Path) -> None:
+def test_release_contract_invalid_matlab_image_warp_artifacts_remain_non_valid(
+    tmp_path: Path,
+) -> None:
     transforms = _build_transform_bundle(np.zeros((3, 2, 4, 4), dtype=np.float32))
     round_two = _round_entry(transforms, 2)
     round_two["flow_3d"] = None
@@ -360,7 +406,46 @@ def test_release_contract_invalid_matlab_image_warp_artifacts_remain_non_valid(t
         _assert_image_warp_contract_accepted_by_signal_miner(contract)
 
 
-def test_release_contract_invalid_matlab_field_semantics_remain_non_valid(tmp_path: Path) -> None:
+def test_release_contract_accepts_explicit_low_correlation_global_only_round(
+    tmp_path: Path,
+) -> None:
+    transforms = _build_transform_bundle(np.zeros((3, 2, 4, 4), dtype=np.float32))
+    round_two = _round_entry(transforms, 2)
+    round_two.update(
+        {
+            "flow_3d": None,
+            "registration_status": "skipped_low_global_corr",
+            "application_policy": "global_only",
+        }
+    )
+    cfg = _build_minimal_config(output_dir=tmp_path)
+
+    contract = cast(dict[str, object], build_release_contract(cfg, transforms))
+    gate = _release_gate(contract)
+    gate0 = cast(dict[str, object], gate["gate0"])
+    delivered = cast(dict[str, object], contract["delivered_capability"])
+    expected = set(cast(list[int], gate0["expected_flow_3d_rounds"]))
+    delivered_rounds = set(cast(list[int], gate0["delivered_flow_3d_rounds"]))
+    accepted = set(cast(list[int], gate0["accepted_global_only_rounds"]))
+    missing = set(cast(list[int], gate0["missing_flow_3d_rounds"]))
+
+    assert gate["status"] == "valid"
+    assert delivered["global_only_rounds"] == [2]
+    assert delivered["missing_flow_3d_rounds"] == []
+    assert expected == {2}
+    assert delivered_rounds == set()
+    assert accepted == {2}
+    assert missing == set()
+    assert expected == delivered_rounds | accepted | missing
+    assert delivered_rounds.isdisjoint(accepted)
+    assert delivered_rounds.isdisjoint(missing)
+    assert accepted.isdisjoint(missing)
+    _assert_image_warp_contract_accepted_by_signal_miner(contract)
+
+
+def test_release_contract_invalid_matlab_field_semantics_remain_non_valid(
+    tmp_path: Path,
+) -> None:
     transforms = _build_transform_bundle(np.zeros((3, 2, 4, 4), dtype=np.float32))
     round_two = _round_entry(transforms, 2)
     semantics = cast(dict[str, object], round_two["_semantics"])
@@ -378,19 +463,26 @@ def test_release_contract_invalid_matlab_field_semantics_remain_non_valid(tmp_pa
     gate = _release_gate(contract)
 
     assert gate["status"] == "invalid"
-    assert "Persisted round-level _semantics do not match" in cast(list[str], gate["reasons"])[0]
+    assert (
+        "Persisted round-level _semantics do not match"
+        in cast(list[str], gate["reasons"])[0]
+    )
     with pytest.raises(ValueError, match="status='invalid'"):
         _assert_image_warp_contract_accepted_by_signal_miner(contract)
 
 
-def test_release_contract_coordinate_mapping_stays_debug_only_and_signal_miner_rejects(tmp_path: Path) -> None:
+def test_release_contract_coordinate_mapping_stays_debug_only_and_signal_miner_rejects(
+    tmp_path: Path,
+) -> None:
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     cfg = _build_minimal_config(
         output_dir=tmp_path,
         transform_application_mode="coordinate_mapping",
     )
 
-    contract = cast(dict[str, object], build_release_contract(cfg, _build_transform_bundle(flow_3d)))
+    contract = cast(
+        dict[str, object], build_release_contract(cfg, _build_transform_bundle(flow_3d))
+    )
     gate = _release_gate(contract)
 
     assert gate["status"] == "debug_only"
@@ -399,13 +491,17 @@ def test_release_contract_coordinate_mapping_stays_debug_only_and_signal_miner_r
         _assert_image_warp_contract_accepted_by_signal_miner(contract)
 
 
-def test_transform_manifest_public_io_preserves_legacy_shape_and_eager_lazy_flow_loading(tmp_path: Path) -> None:
+def test_transform_manifest_public_io_preserves_legacy_shape_and_eager_lazy_flow_loading(
+    tmp_path: Path,
+) -> None:
     base_dir = tmp_path
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     transforms = _build_transform_bundle(flow_3d)
     provenance = _build_valid_provenance(base_dir, transforms)
 
-    manifest_path = save_transform_manifest(base_dir, FOV_ID, transforms, provenance=provenance)
+    manifest_path = save_transform_manifest(
+        base_dir, FOV_ID, transforms, provenance=provenance
+    )
 
     paths = get_fov_output_structure(base_dir, FOV_ID)
     sidecar_name = get_flow_3d_sidecar_filename(FOV_ID, 2)
@@ -427,11 +523,18 @@ def test_transform_manifest_public_io_preserves_legacy_shape_and_eager_lazy_flow
     }
     assert persisted_round_two["round_note"] == "keep-round-2"
     assert persisted["_contract"] == provenance["release_contract"]
-    assert _provenance_payload(persisted)["release_contract"] == provenance["release_contract"]
+    assert (
+        _provenance_payload(persisted)["release_contract"]
+        == provenance["release_contract"]
+    )
 
-    lazy_loaded = load_transform_manifest(base_dir, FOV_ID, load_provenance=True, hydrate_flow_3d=False)
+    lazy_loaded = load_transform_manifest(
+        base_dir, FOV_ID, load_provenance=True, hydrate_flow_3d=False
+    )
     default_loaded = load_transform_manifest(base_dir, FOV_ID)
-    eager_loaded = load_transform_manifest(base_dir, FOV_ID, load_provenance=True, hydrate_flow_3d=True)
+    eager_loaded = load_transform_manifest(
+        base_dir, FOV_ID, load_provenance=True, hydrate_flow_3d=True
+    )
     lazy_round_two = _round_entry(cast(ManifestPayload, lazy_loaded), 2)
     default_round_two = _round_entry(cast(ManifestPayload, default_loaded), 2)
     eager_round_two = _round_entry(cast(ManifestPayload, eager_loaded), 2)
@@ -459,12 +562,60 @@ def test_transform_manifest_public_io_preserves_legacy_shape_and_eager_lazy_flow
     assert isinstance(materialized_flow_3d, np.memmap)
     assert materialized_flow_3d.mode == "r"
     assert materialized_flow_3d.flags.writeable is False
-    np.testing.assert_array_equal(cast(FloatArray, default_round_two["flow_3d"]), flow_3d)
+    np.testing.assert_array_equal(
+        cast(FloatArray, default_round_two["flow_3d"]), flow_3d
+    )
     np.testing.assert_array_equal(cast(FloatArray, eager_round_two["flow_3d"]), flow_3d)
     np.testing.assert_array_equal(cast(FloatArray, materialized["flow_3d"]), flow_3d)
     assert materialized["round_note"] == "keep-round-2"
     assert eager_loaded["_contract"] == provenance["release_contract"]
-    assert _provenance_payload(cast(ManifestPayload, eager_loaded))["release_contract"] == provenance["release_contract"]
+    assert (
+        _provenance_payload(cast(ManifestPayload, eager_loaded))["release_contract"]
+        == provenance["release_contract"]
+    )
+
+
+def test_explicit_global_only_manifest_round_trip_preserves_release_contract(
+    tmp_path: Path,
+) -> None:
+    transforms = _build_transform_bundle(None)
+    _round_entry(transforms, 2).update(
+        {
+            "registration_status": "skipped_low_global_corr",
+            "application_policy": "global_only",
+        }
+    )
+    cfg = _build_minimal_config(output_dir=tmp_path)
+    provenance = _build_valid_provenance(tmp_path, transforms)
+
+    manifest_path = save_transform_manifest(
+        tmp_path,
+        FOV_ID,
+        transforms,
+        provenance=provenance,
+    )
+    loaded = cast(
+        ManifestPayload,
+        load_transform_manifest(
+            tmp_path,
+            FOV_ID,
+            load_provenance=True,
+            hydrate_flow_3d=False,
+        ),
+    )
+    round_tripped_contract = cast(
+        dict[str, object], build_release_contract(cfg, loaded)
+    )
+    sidecar_path = get_fov_output_structure(tmp_path, FOV_ID)[
+        "transforms"
+    ] / get_flow_3d_sidecar_filename(FOV_ID, 2)
+
+    assert manifest_path.exists()
+    assert not sidecar_path.exists()
+    assert _round_entry(loaded, 2)["flow_3d"] is None
+    assert loaded["_contract"] == provenance["release_contract"]
+    assert round_tripped_contract == loaded["_contract"]
+    assert _release_gate(round_tripped_contract)["status"] == "valid"
 
 
 def test_registration_engine_register_fov_returns_lazy_sidecar_descriptor_after_save(
@@ -473,7 +624,11 @@ def test_registration_engine_register_fov_returns_lazy_sidecar_descriptor_after_
 ) -> None:
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     cfg = _build_minimal_config(output_dir=tmp_path)
-    setattr(cast(Any, cfg), "dataset", SimpleNamespace(round_structure={1: [0], 2: [0]}, channel_roles={0: "seq"}))
+    setattr(
+        cast(Any, cfg),
+        "dataset",
+        SimpleNamespace(round_structure={1: [0], 2: [0]}, channel_roles={0: "seq"}),
+    )
     setattr(cast(Any, cfg.pipeline), "qc_images_enabled", lambda: False)
     engine = RegistrationEngine(cfg)
     clean_volumes = {
@@ -485,10 +640,14 @@ def test_registration_engine_register_fov_returns_lazy_sidecar_descriptor_after_
         assert fov_id == FOV_ID
         return clean_volumes[int(round_id)].copy()
 
-    def fake_register_round(**kwargs: object) -> tuple[dict[str, object], FloatArray, None]:
+    def fake_register_round(
+        **kwargs: object,
+    ) -> tuple[dict[str, object], FloatArray, None]:
         round_id = int(cast(int, kwargs["round_id"]))
         return (
-            _build_round_transform(round_id, flow_3d=flow_3d.copy(), is_reference_round=False),
+            _build_round_transform(
+                round_id, flow_3d=flow_3d.copy(), is_reference_round=False
+            ),
             np.zeros((4, 4), dtype=np.float32),
             None,
         )
@@ -501,14 +660,24 @@ def test_registration_engine_register_fov_returns_lazy_sidecar_descriptor_after_
         backend_round_metadata: object = None,
         registration_backend_details: object = None,
     ) -> dict[str, object]:
-        del round_summary, started_at, ended_at, backend_round_metadata, registration_backend_details
+        del (
+            round_summary,
+            started_at,
+            ended_at,
+            backend_round_metadata,
+            registration_backend_details,
+        )
         return _build_valid_provenance(tmp_path, cast(ManifestPayload, transforms))
 
-    monkeypatch.setattr(engine, "_load_combined_clean_volume", fake_load_combined_clean_volume)
+    monkeypatch.setattr(
+        engine, "_load_combined_clean_volume", fake_load_combined_clean_volume
+    )
     monkeypatch.setattr(engine, "_register_round", fake_register_round)
     monkeypatch.setattr(engine, "_build_provenance", fake_build_provenance)
 
-    data = xr.DataArray(np.zeros((2,), dtype=np.float32), coords={"round": [1, 2]}, dims=("round",))
+    data = xr.DataArray(
+        np.zeros((2,), dtype=np.float32), coords={"round": [1, 2]}, dims=("round",)
+    )
 
     returned_manifest = cast(ManifestPayload, engine.register_fov(data, FOV_ID))
     returned_round_two = _round_entry(returned_manifest, 2)
@@ -532,7 +701,9 @@ def test_registration_engine_register_fov_returns_lazy_sidecar_descriptor_after_
     np.testing.assert_array_equal(cast(FloatArray, default_flow_3d), flow_3d)
 
 
-def test_transform_manifest_hides_provenance_metadata_by_default(tmp_path: Path) -> None:
+def test_transform_manifest_hides_provenance_metadata_by_default(
+    tmp_path: Path,
+) -> None:
     base_dir = tmp_path
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     transforms = _build_transform_bundle(flow_3d)
@@ -540,7 +711,10 @@ def test_transform_manifest_hides_provenance_metadata_by_default(tmp_path: Path)
 
     _ = save_transform_manifest(base_dir, FOV_ID, transforms, provenance=provenance)
 
-    loaded = cast(ManifestPayload, load_transform_manifest(base_dir, FOV_ID, hydrate_flow_3d=False))
+    loaded = cast(
+        ManifestPayload,
+        load_transform_manifest(base_dir, FOV_ID, hydrate_flow_3d=False),
+    )
     round_two = _round_entry(loaded, 2)
 
     assert "_provenance" not in loaded
@@ -550,23 +724,38 @@ def test_transform_manifest_hides_provenance_metadata_by_default(tmp_path: Path)
     assert _descriptor(round_two)["path"] == get_flow_3d_sidecar_filename(FOV_ID, 2)
 
 
-def test_transform_manifest_materialization_and_eager_load_fail_loudly_when_sidecar_is_missing(tmp_path: Path) -> None:
+def test_transform_manifest_materialization_and_eager_load_fail_loudly_when_sidecar_is_missing(
+    tmp_path: Path,
+) -> None:
     base_dir = tmp_path
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     _ = save_transform_manifest(base_dir, FOV_ID, _build_transform_bundle(flow_3d))
 
     lazy_loaded = load_transform_manifest(base_dir, FOV_ID, hydrate_flow_3d=False)
     lazy_round_two = _round_entry(cast(ManifestPayload, lazy_loaded), 2)
-    sidecar_path = get_fov_output_structure(base_dir, FOV_ID)["transforms"] / get_flow_3d_sidecar_filename(FOV_ID, 2)
+    sidecar_path = get_fov_output_structure(base_dir, FOV_ID)[
+        "transforms"
+    ] / get_flow_3d_sidecar_filename(FOV_ID, 2)
     sidecar_path.unlink()
 
-    with pytest.raises(FileNotFoundError, match="flow_3d sidecar referenced by transform manifest is missing"):
+    with pytest.raises(
+        FileNotFoundError,
+        match="flow_3d sidecar referenced by transform manifest is missing",
+    ):
         _ = load_transform_manifest(base_dir, FOV_ID, hydrate_flow_3d=False)
 
-    with pytest.raises(FileNotFoundError, match="flow_3d sidecar referenced by transform manifest is missing"):
-        _ = materialize_round_transform_entry(base_dir, FOV_ID, 2, lazy_round_two, hydrate_flow_3d=True)
+    with pytest.raises(
+        FileNotFoundError,
+        match="flow_3d sidecar referenced by transform manifest is missing",
+    ):
+        _ = materialize_round_transform_entry(
+            base_dir, FOV_ID, 2, lazy_round_two, hydrate_flow_3d=True
+        )
 
-    with pytest.raises(FileNotFoundError, match="flow_3d sidecar referenced by transform manifest is missing"):
+    with pytest.raises(
+        FileNotFoundError,
+        match="flow_3d sidecar referenced by transform manifest is missing",
+    ):
         _ = load_transform_manifest(base_dir, FOV_ID, hydrate_flow_3d=True)
 
 
@@ -612,7 +801,9 @@ def test_transform_manifest_load_rejects_path_traversal_and_invalid_storage_desc
 ) -> None:
     base_dir = tmp_path
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
-    manifest_path = save_transform_manifest(base_dir, FOV_ID, _build_transform_bundle(flow_3d))
+    manifest_path = save_transform_manifest(
+        base_dir, FOV_ID, _build_transform_bundle(flow_3d)
+    )
     mutated = _load_persisted_manifest(manifest_path)
     mutate(mutated)
     _rewrite_manifest(manifest_path, mutated)
@@ -653,7 +844,9 @@ def test_transform_manifest_load_rejects_malformed_scope_and_semantics_via_publi
 ) -> None:
     base_dir = tmp_path
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
-    manifest_path = save_transform_manifest(base_dir, FOV_ID, _build_transform_bundle(flow_3d))
+    manifest_path = save_transform_manifest(
+        base_dir, FOV_ID, _build_transform_bundle(flow_3d)
+    )
     mutated = _load_persisted_manifest(manifest_path)
     mutate(mutated)
     _rewrite_manifest(manifest_path, mutated)
@@ -676,7 +869,9 @@ def test_transform_manifest_materialization_rejects_sidecar_shape_and_dtype_drif
 ) -> None:
     base_dir = tmp_path
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
-    manifest_path = save_transform_manifest(base_dir, FOV_ID, _build_transform_bundle(flow_3d))
+    manifest_path = save_transform_manifest(
+        base_dir, FOV_ID, _build_transform_bundle(flow_3d)
+    )
     mutated = _load_persisted_manifest(manifest_path)
     round_two = _round_entry(mutated, 2)
     descriptor = _descriptor(round_two)
@@ -687,12 +882,16 @@ def test_transform_manifest_materialization_rejects_sidecar_shape_and_dtype_drif
         _ = load_transform_manifest(base_dir, FOV_ID, hydrate_flow_3d=True)
 
 
-def test_transform_manifest_load_rejects_contract_and_provenance_drift(tmp_path: Path) -> None:
+def test_transform_manifest_load_rejects_contract_and_provenance_drift(
+    tmp_path: Path,
+) -> None:
     base_dir = tmp_path
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     transforms = _build_transform_bundle(flow_3d)
     provenance = _build_valid_provenance(base_dir, transforms)
-    manifest_path = save_transform_manifest(base_dir, FOV_ID, transforms, provenance=provenance)
+    manifest_path = save_transform_manifest(
+        base_dir, FOV_ID, transforms, provenance=provenance
+    )
 
     mutated = _load_persisted_manifest(manifest_path)
     original_contract = cast(dict[str, object], mutated["_contract"])
@@ -702,20 +901,34 @@ def test_transform_manifest_load_rejects_contract_and_provenance_drift(tmp_path:
     mutated["_contract"] = contract
     _rewrite_manifest(manifest_path, mutated)
 
-    with pytest.raises(ValueError, match=r"Transform manifest _contract must match _provenance\.release_contract"):
-        _ = load_transform_manifest(base_dir, FOV_ID, load_provenance=True, hydrate_flow_3d=False)
+    with pytest.raises(
+        ValueError,
+        match=r"Transform manifest _contract must match _provenance\.release_contract",
+    ):
+        _ = load_transform_manifest(
+            base_dir, FOV_ID, load_provenance=True, hydrate_flow_3d=False
+        )
 
 
-def test_transform_manifest_load_rejects_provenance_without_matching_contract_when_requested(tmp_path: Path) -> None:
+def test_transform_manifest_load_rejects_provenance_without_matching_contract_when_requested(
+    tmp_path: Path,
+) -> None:
     base_dir = tmp_path
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     transforms = _build_transform_bundle(flow_3d)
     provenance = _build_valid_provenance(base_dir, transforms)
-    manifest_path = save_transform_manifest(base_dir, FOV_ID, transforms, provenance=provenance)
+    manifest_path = save_transform_manifest(
+        base_dir, FOV_ID, transforms, provenance=provenance
+    )
 
     mutated = _load_persisted_manifest(manifest_path)
     del mutated["_contract"]
     _rewrite_manifest(manifest_path, mutated)
 
-    with pytest.raises(ValueError, match=r"load_transform_manifest\(load_provenance=True\) requires both metadata fields"):
-        _ = load_transform_manifest(base_dir, FOV_ID, load_provenance=True, hydrate_flow_3d=False)
+    with pytest.raises(
+        ValueError,
+        match=r"load_transform_manifest\(load_provenance=True\) requires both metadata fields",
+    ):
+        _ = load_transform_manifest(
+            base_dir, FOV_ID, load_provenance=True, hydrate_flow_3d=False
+        )
