@@ -367,9 +367,9 @@ def _tiff_shape_dtype(path: Path) -> tuple[list[int], str]:
 
 def _normalize_fov_ids(raw_fovs: Sequence[int] | None, config: ExperimentConfig) -> tuple[int, ...]:
     if raw_fovs is None:
-        configured = tuple(int(fov_id) for fov_id in config.dataset.parsed_fovs)
+        configured = tuple(task.fov_id for task in config.dataset.sample_tasks)
         if not configured:
-            raise ValueError("Config dataset.parsed_fovs is empty; provide --fovs explicitly")
+            raise ValueError("Config dataset.samples is empty; provide --fovs explicitly")
         return (configured[0],)
     if not raw_fovs:
         raise ValueError("At least one FOV id is required")

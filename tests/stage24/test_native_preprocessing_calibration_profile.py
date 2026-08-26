@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 import tifffile
 
-from pystar.infrastructure import PreprocessingStep
+from pystar.infrastructure import PreprocessingStep, SampleTask
 
 from scripts.profile_native_preprocessing_calibration import (
     CALIBRATION_PROFILE_SCHEMA_NAME,
@@ -34,7 +34,7 @@ def _config(tmp_path: Path, sequence: list[PreprocessingStep]) -> Any:
         channel_roles={0: "seq", 1: "seq"},
         dimensions={"z": 1, "height": 3, "width": 4},
         io_chunk_size={"z": 1, "y": 3, "x": 4},
-        parsed_fovs=[1],
+        sample_tasks=[SampleTask(sample_id="profile_sample", position_id=1)],
     )
     pipeline = SimpleNamespace(
         preprocessing=SimpleNamespace(sequence=sequence),
