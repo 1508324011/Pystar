@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # =================================================================
-# 自动读取 Config，计算 Array 长度，提交任务
-# 用法: bash run_pystar.sh [config_path]
+# 提交计算节点 preparation/controller job，再由它提交动态 worker array
+# 用法: bash run_pystar.sh [config_path] [--sample sample_id] [--recalibrate]
 #
 # 注意：这是 SLURM 集群提交模板，不是通用本地运行脚本。
 # 使用前请按你的集群修改 partition、qos、time、Batch_FOV、
@@ -14,40 +14,80 @@
 
 set -euo pipefail
 
-CONFIG_FILE="${1:-config/experiment_config.yaml}"
-PIXIRUN=(pixi run --manifest-path env/pixi.toml -e pystar)
+CONFIG_FILE="config/experiment_config.yaml"
+SAMPLE_ID=""
+RECALIBRATE=0
+CONFIG_EXPLICIT=0
+CALIBRATION_CPUS_PER_TASK=1
+CALIBRATION_POSITIONS_PER_SHARD=1
+CALIBRATION_MAX_CONCURRENT_PER_SAMPLE=4
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+require_positive_integer() {
+    local name="$1"
+    local value="$2"
+    if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Error: $name must be a positive integer"
+        exit 1
+    fi
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --help|-h)
+            echo "Usage: bash scripts/run_pystar.sh [config_path] [--sample sample_id] [--recalibrate]"
+            exit 0
+            ;;
+        --sample)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: --sample requires a sample_id"
+                exit 1
+            fi
+            SAMPLE_ID="$2"
+            shift 2
+            ;;
+        --recalibrate)
+            RECALIBRATE=1
+            shift
+            ;;
+        --calibration-cpus-per-task|--calibration-positions-per-shard|--calibration-max-concurrent-per-sample)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: $1 requires a value"
+                exit 1
+            fi
+            require_positive_integer "$1" "$2"
+            case "$1" in
+                --calibration-cpus-per-task) CALIBRATION_CPUS_PER_TASK="$2" ;;
+                --calibration-positions-per-shard) CALIBRATION_POSITIONS_PER_SHARD="$2" ;;
+                --calibration-max-concurrent-per-sample) CALIBRATION_MAX_CONCURRENT_PER_SAMPLE="$2" ;;
+            esac
+            shift 2
+            ;;
+        -* )
+            echo "Error: Unknown option: $1"
+            exit 1
+            ;;
+        * )
+            if [ "$CONFIG_EXPLICIT" -eq "1" ]; then
+                echo "Error: Only one config path may be provided"
+                exit 1
+            fi
+            CONFIG_FILE="$1"
+            CONFIG_EXPLICIT=1
+            shift
+            ;;
+    esac
+done
 
 if [ ! -f "$CONFIG_FILE" ]; then
     echo "Error: Config file not found at $CONFIG_FILE"
     exit 1
 fi
+CONFIG_FILE="$(cd "$(dirname "$CONFIG_FILE")" && pwd)/$(basename "$CONFIG_FILE")"
 
 echo "--- PyStar Launcher ---"
 echo "Reading config: $CONFIG_FILE"
-
-NUM_JOBS=$("${PIXIRUN[@]}" python -c "
-import yaml
-try:
-    with open('$CONFIG_FILE', encoding='utf-8') as f:
-        data = yaml.safe_load(f)
-    fovs = data['dataset']['fov_list']
-    if isinstance(fovs, str) and '-' in fovs:
-        start, end = map(int, fovs.split('-'))
-        print(end - start + 1)
-    elif isinstance(fovs, str) and ',' in fovs:
-        print(len([x for x in fovs.split(',') if x.strip()]))
-    elif isinstance(fovs, list):
-        print(len(fovs))
-    else:
-        print(1)
-except Exception:
-    print(0)
-")
-
-if [ "$NUM_JOBS" -eq "0" ]; then
-    echo "Error: Failed to parse fov_list from yaml."
-    exit 1
-fi
 
 # -----------------------------------------------------------------
 # Resource model A: one MATLAB local tile worker consumes one CPU.
@@ -88,98 +128,60 @@ CPUS_PER_FOV=4
 MATLAB_LOCAL_WORKERS=4
 Batch_FOV=128
 
-if [ "$MATLAB_LOCAL_WORKERS" -gt "$CPUS_PER_FOV" ]; then
-    echo "Error: MATLAB_LOCAL_WORKERS ($MATLAB_LOCAL_WORKERS) must be <= CPUS_PER_FOV ($CPUS_PER_FOV)."
-    echo "Model A is one worker per CPU; this setting would oversubscribe the Slurm allocation."
-    exit 1
-fi
-
-MATLAB_PARALLEL_INFO=$("${PIXIRUN[@]}" python -c "
-import yaml
-try:
-    with open('$CONFIG_FILE', encoding='utf-8') as f:
-        data = yaml.safe_load(f) or {}
-    registration = ((data.get('pipeline') or {}).get('registration') or {})
-    parallel = registration.get('matlab_local_parallel') or {}
-
-    raw_enabled = parallel.get('enabled', False)
-    if isinstance(raw_enabled, str):
-        enabled = raw_enabled.strip().lower() in {'1', 'true', 'yes', 'on'}
-    else:
-        enabled = bool(raw_enabled)
-
-    raw_workers = parallel.get('workers', 2)
-    try:
-        workers = int(raw_workers)
-    except Exception:
-        workers = -1
-    print(f'{1 if enabled else 0} {workers}')
-except Exception:
-    print('0 2')
-")
-read -r CONFIG_MATLAB_PARALLEL_ENABLED CONFIG_MATLAB_LOCAL_WORKERS <<< "$MATLAB_PARALLEL_INFO"
-
-if [ "$CONFIG_MATLAB_PARALLEL_ENABLED" -eq "1" ]; then
-    if [ "$CONFIG_MATLAB_LOCAL_WORKERS" -le "0" ]; then
-        echo "Error: Invalid pipeline.registration.matlab_local_parallel.workers in $CONFIG_FILE: $CONFIG_MATLAB_LOCAL_WORKERS"
-        exit 1
-    fi
-    if [ "$CONFIG_MATLAB_LOCAL_WORKERS" -ne "$MATLAB_LOCAL_WORKERS" ]; then
-        echo "Error: YAML matlab_local_parallel.workers ($CONFIG_MATLAB_LOCAL_WORKERS) does not match MATLAB_LOCAL_WORKERS ($MATLAB_LOCAL_WORKERS)."
-        echo "Keep run_pystar.sh resource accounting and config workers identical for Model A."
-        exit 1
-    fi
-fi
-
 MAX_MATLAB_LOCAL_WORKERS=$((Batch_FOV * MATLAB_LOCAL_WORKERS))
 
-echo "Detected $NUM_JOBS FOVs to process."
 echo "Resource model: Model A, one MATLAB local worker per CPU."
 echo "CPUS_PER_FOV=$CPUS_PER_FOV"
 echo "MATLAB_LOCAL_WORKERS=$MATLAB_LOCAL_WORKERS"
 echo "Batch_FOV=$Batch_FOV"
-echo "Config matlab_local_parallel.enabled=$CONFIG_MATLAB_PARALLEL_ENABLED"
-echo "Config matlab_local_parallel.workers=$CONFIG_MATLAB_LOCAL_WORKERS"
 echo "Max concurrent MATLAB local workers if enabled: $MAX_MATLAB_LOCAL_WORKERS"
 mkdir -p logs/pystar
 
-echo "Preflighting shared codebook debug CSV..."
-"${PIXIRUN[@]}" python scripts/preflight_codebook.py --config "$CONFIG_FILE"
+PREPARATION_ARGS=(
+    --config "$CONFIG_FILE"
+    --cpus-per-fov "$CPUS_PER_FOV"
+    --matlab-local-workers "$MATLAB_LOCAL_WORKERS"
+    --batch-fov "$Batch_FOV"
+    --calibration-cpus-per-task "$CALIBRATION_CPUS_PER_TASK"
+    --calibration-positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD"
+    --calibration-max-concurrent-per-sample "$CALIBRATION_MAX_CONCURRENT_PER_SAMPLE"
+)
+if [ -n "$SAMPLE_ID" ]; then
+    PREPARATION_ARGS+=(--sample "$SAMPLE_ID")
+fi
+if [ "$RECALIBRATE" -eq "1" ]; then
+    PREPARATION_ARGS+=(--recalibrate)
+fi
+printf -v PREPARATION_COMMAND '%q ' bash scripts/prepare_pystar_slurm.sh "${PREPARATION_ARGS[@]}"
 
-JOB_ID=$(sbatch << EOF | awk '{print $4}'
+if ! PREPARATION_JOB_OUTPUT=$(sbatch --parsable --kill-on-invalid-dep=yes << EOF
 #!/bin/bash
-#SBATCH -J pystar_batch
-#SBATCH -o logs/pystar/%x.%A_%a.out
-#SBATCH -e logs/pystar/%x.%A_%a.err
+#SBATCH -J pystar_prepare
+#SBATCH -o logs/pystar/%x.%j.out
+#SBATCH -e logs/pystar/%x.%j.err
 #SBATCH -p C64M512G
 #SBATCH --qos=normal
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=${CPUS_PER_FOV}
 #SBATCH --time=24:00:00
-#SBATCH --array=1-${NUM_JOBS}%${Batch_FOV}
 #SBATCH --no-requeue
 #SBATCH --export=ALL
 
-echo "Running on node: \$(hostname)"
-echo "Slurm Task ID: \$SLURM_ARRAY_TASK_ID"
-echo "Resource model: Model A, one MATLAB local worker per CPU"
-echo "CPUS_PER_FOV=${CPUS_PER_FOV}"
-echo "MATLAB_LOCAL_WORKERS=${MATLAB_LOCAL_WORKERS}"
-echo "Batch_FOV=${Batch_FOV}"
-echo "Max concurrent MATLAB local workers if enabled: ${MAX_MATLAB_LOCAL_WORKERS}"
-echo "Actual PyStar worker count is controlled by pipeline.registration.matlab_local_parallel.workers in ${CONFIG_FILE}."
-
-export PYSTAR_CPUS_PER_FOV=${CPUS_PER_FOV}
-export PYSTAR_MATLAB_LOCAL_WORKERS=${MATLAB_LOCAL_WORKERS}
-export OMP_NUM_THREADS=1
-export MKL_NUM_THREADS=1
-export OPENBLAS_NUM_THREADS=1
-
-pixi run --manifest-path env/pixi.toml -e pystar   python scripts/batch_pystar.py   --config "$CONFIG_FILE"   --task_id "\$SLURM_ARRAY_TASK_ID"
-
+cd $(printf '%q' "$REPO_ROOT")
+exec ${PREPARATION_COMMAND}
 EOF
-)
+); then
+    echo "Error: Failed to submit the Slurm preparation job."
+    exit 1
+fi
 
-echo "Job submitted! ID: $JOB_ID"
-echo "Monitor with: squeue -j $JOB_ID"
+PREPARATION_JOB_ID="${PREPARATION_JOB_OUTPUT%%;*}"
+if [[ ! "$PREPARATION_JOB_ID" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: Slurm returned an unusable preparation job ID: $PREPARATION_JOB_OUTPUT"
+    exit 1
+fi
+
+echo "PREPARATION_JOB_ID=$PREPARATION_JOB_ID"
+echo "Preparation runs sample/codebook preflight on a compute node, then submits the worker array."
+echo "Monitor with: squeue -j $PREPARATION_JOB_ID"
