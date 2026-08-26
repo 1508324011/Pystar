@@ -8,7 +8,11 @@ import pytest
 from numpy.typing import NDArray
 
 from pystar.infrastructure import Demons3DConfig
-from pystar.registration import RegistrationEngine, _RoundRegistrationStrategy, register_local_demons_3d
+from pystar.registration import (
+    RegistrationEngine,
+    _RoundRegistrationStrategy,
+    register_local_demons_3d,
+)
 
 
 FloatArray = NDArray[np.float32]
@@ -54,7 +58,9 @@ def _small_mip() -> FloatArray:
     return np.ones((4, 4), dtype=np.float32)
 
 
-def test_round_strategy_selects_supported_global_and_local_combinations_explicitly() -> None:
+def test_round_strategy_selects_supported_global_and_local_combinations_explicitly() -> (
+    None
+):
     engine = _make_engine()
 
     native_demons = engine._build_round_registration_strategy(
@@ -90,10 +96,15 @@ def test_round_strategy_selects_supported_global_and_local_combinations_explicit
     assert matlab_demons.local_default_mode == "experimental_local_kernel_swap"
 
 
-def test_round_strategy_rejects_unsupported_local_provider_method_combinations_loudly() -> None:
+def test_round_strategy_rejects_unsupported_local_provider_method_combinations_loudly() -> (
+    None
+):
     engine = _make_engine()
 
-    with pytest.raises(ValueError, match="Unsupported registration.local.method for provider 'native': 'bad_method'"):
+    with pytest.raises(
+        ValueError,
+        match="Unsupported registration.local.method for provider 'native': 'bad_method'",
+    ):
         _ = engine._build_round_registration_strategy(
             local_provider="native",
             local_method="bad_method",
@@ -108,7 +119,9 @@ def test_round_strategy_rejects_unsupported_local_provider_method_combinations_l
             local_method="optical_flow",
         )
 
-    with pytest.raises(ValueError, match="Unsupported registration.local.provider: 'custom'"):
+    with pytest.raises(
+        ValueError, match="Unsupported registration.local.provider: 'custom'"
+    ):
         _ = engine._build_round_registration_strategy(
             local_provider="custom",
             local_method="demons_3d",
@@ -118,7 +131,9 @@ def test_round_strategy_rejects_unsupported_local_provider_method_combinations_l
 def test_round_strategy_rejects_unsupported_global_provider_loudly() -> None:
     engine = _make_engine()
 
-    with pytest.raises(ValueError, match="Unsupported registration.global.provider: 'custom'"):
+    with pytest.raises(
+        ValueError, match="Unsupported registration.global.provider: 'custom'"
+    ):
         _ = engine._build_round_registration_strategy(global_provider="custom")
 
 
@@ -135,7 +150,9 @@ def test_native_demons_rejects_multi_level_pyramid_loudly_before_execution() -> 
 
 
 @pytest.mark.parametrize("raw_level", [True, False, "1", "2", 1.0, 2.0])
-def test_demons3d_config_rejects_non_integer_pyramid_levels_before_coercion(raw_level: object) -> None:
+def test_demons3d_config_rejects_non_integer_pyramid_levels_before_coercion(
+    raw_level: object,
+) -> None:
     with pytest.raises(
         ValueError,
         match=r"pyramid_levels must be a positive integer when provided",
@@ -144,17 +161,23 @@ def test_demons3d_config_rejects_non_integer_pyramid_levels_before_coercion(raw_
 
 
 @pytest.mark.parametrize("raw_level", [None, 1, 2])
-def test_demons3d_config_accepts_none_and_positive_integer_pyramid_levels(raw_level: int | None) -> None:
+def test_demons3d_config_accepts_none_and_positive_integer_pyramid_levels(
+    raw_level: int | None,
+) -> None:
     config = Demons3DConfig(pyramid_levels=raw_level)
 
     assert config.pyramid_levels == raw_level
 
 
-def test_register_round_delegates_to_canonical_orchestrated_path_with_explicit_strategy() -> None:
+def test_register_round_delegates_to_canonical_orchestrated_path_with_explicit_strategy() -> (
+    None
+):
     engine = _make_engine()
     captured: dict[str, Any] = {}
 
-    def fake_orchestrated(self: RegistrationEngine, **kwargs: Any) -> tuple[dict[str, Any], FloatArray, dict[str, Any]]:
+    def fake_orchestrated(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[dict[str, Any], FloatArray, dict[str, Any]]:
         captured.update(kwargs)
         return ({"ok": True}, np.zeros((4, 4), dtype=np.float32), {"delegated": True})
 
@@ -186,9 +209,15 @@ def test_legacy_native_helper_delegates_to_canonical_round_authority() -> None:
     engine = _make_engine()
     captured: dict[str, Any] = {}
 
-    def fake_orchestrated(self: RegistrationEngine, **kwargs: Any) -> tuple[dict[str, Any], FloatArray, dict[str, Any]]:
+    def fake_orchestrated(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[dict[str, Any], FloatArray, dict[str, Any]]:
         captured.update(kwargs)
-        return ({"legacy": "native"}, np.ones((4, 4), dtype=np.float32), {"path": "canonical"})
+        return (
+            {"legacy": "native"},
+            np.ones((4, 4), dtype=np.float32),
+            {"path": "canonical"},
+        )
 
     engine._register_round_orchestrated = MethodType(fake_orchestrated, engine)  # type: ignore[method-assign]
 
@@ -210,9 +239,15 @@ def test_legacy_matlab_helper_delegates_to_canonical_round_authority() -> None:
     engine = _make_engine()
     captured: dict[str, Any] = {}
 
-    def fake_orchestrated(self: RegistrationEngine, **kwargs: Any) -> tuple[dict[str, Any], FloatArray, dict[str, Any]]:
+    def fake_orchestrated(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[dict[str, Any], FloatArray, dict[str, Any]]:
         captured.update(kwargs)
-        return ({"legacy": "matlab"}, np.full((4, 4), 2.0, dtype=np.float32), {"path": "canonical"})
+        return (
+            {"legacy": "matlab"},
+            np.full((4, 4), 2.0, dtype=np.float32),
+            {"path": "canonical"},
+        )
 
     engine._register_round_orchestrated = MethodType(fake_orchestrated, engine)  # type: ignore[method-assign]
 
@@ -235,14 +270,20 @@ def test_legacy_matlab_helper_delegates_to_canonical_round_authority() -> None:
     assert result[2] == {"path": "canonical"}
 
 
-def test_skip_low_global_correlation_uses_configured_threshold_not_hard_coded_value() -> None:
+def test_skip_low_global_correlation_uses_configured_threshold_not_hard_coded_value() -> (
+    None
+):
     engine = _make_engine()
     captured: dict[str, Any] = {}
 
-    def fake_global(self: RegistrationEngine, **kwargs: Any) -> tuple[FloatArray, float, None]:
+    def fake_global(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[FloatArray, float, None]:
         return np.zeros(3, dtype=np.float32), 0.95, None
 
-    def fake_post_global(self: RegistrationEngine, **kwargs: Any) -> tuple[FloatArray, FloatArray, FloatArray, float]:
+    def fake_post_global(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[FloatArray, FloatArray, FloatArray, float]:
         return (
             np.ones((4, 4), dtype=np.float32),
             np.zeros(2, dtype=np.float32),
@@ -273,24 +314,28 @@ def test_skip_low_global_correlation_uses_configured_threshold_not_hard_coded_va
         return {"captured": True}
 
     engine._run_global_registration = MethodType(fake_global, engine)  # type: ignore[method-assign]
-    engine._compute_post_global_registration_state = MethodType(fake_post_global, engine)  # type: ignore[method-assign]
+    engine._compute_post_global_registration_state = MethodType(
+        fake_post_global, engine
+    )  # type: ignore[method-assign]
 
     from pystar import registration as registration_module
 
     original_attach = registration_module._attach_local_flow_metadata
     registration_module._attach_local_flow_metadata = fake_attach
     try:
-        round_transform, final_img_qc, backend_metadata = engine._register_round_orchestrated(
-            fov_id=1,
-            round_id=2,
-            ref_round=1,
-            ref_scope_3d=_small_volume(),
-            ref_mip_clean=_small_mip(),
-            mov_scope_3d=_small_volume(),
-            scope_descriptor=cast(dict[str, Any], _scope_descriptor()),
-            strategy=engine._build_round_registration_strategy(
-                local_skip_if_global_corr_below=0.31,
-            ),
+        round_transform, final_img_qc, backend_metadata = (
+            engine._register_round_orchestrated(
+                fov_id=1,
+                round_id=2,
+                ref_round=1,
+                ref_scope_3d=_small_volume(),
+                ref_mip_clean=_small_mip(),
+                mov_scope_3d=_small_volume(),
+                scope_descriptor=cast(dict[str, Any], _scope_descriptor()),
+                strategy=engine._build_round_registration_strategy(
+                    local_skip_if_global_corr_below=0.31,
+                ),
+            )
         )
     finally:
         registration_module._attach_local_flow_metadata = original_attach
@@ -300,24 +345,34 @@ def test_skip_low_global_correlation_uses_configured_threshold_not_hard_coded_va
     assert backend_metadata == {"captured": True}
     assert round_transform["flow_2d"] is None
     assert round_transform["flow_3d"] is None
+    assert round_transform["registration_status"] == "skipped_low_global_corr"
+    assert round_transform["application_policy"] == "global_only"
     np.testing.assert_array_equal(final_img_qc, np.ones((4, 4), dtype=np.float32))
 
 
-def test_orchestrated_round_uses_explicit_strategy_handler_names_without_runtime_lookup() -> None:
+def test_orchestrated_round_uses_explicit_strategy_handler_names_without_runtime_lookup() -> (
+    None
+):
     engine = _make_engine()
 
     def fail_global_lookup(self: RegistrationEngine, provider: str) -> str:
         raise AssertionError(f"unexpected global provider lookup for {provider!r}")
 
-    def fail_local_lookup(self: RegistrationEngine, *, local_provider: str, local_method: str) -> str:
+    def fail_local_lookup(
+        self: RegistrationEngine, *, local_provider: str, local_method: str
+    ) -> str:
         raise AssertionError(
             f"unexpected local provider lookup for {(local_provider, local_method)!r}"
         )
 
-    def fake_global_native(self: RegistrationEngine, **kwargs: Any) -> tuple[FloatArray, float, dict[str, Any]]:
+    def fake_global_native(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[FloatArray, float, dict[str, Any]]:
         return np.zeros(3, dtype=np.float32), 0.95, {"backend": "synthetic-global"}
 
-    def fake_post_global(self: RegistrationEngine, **kwargs: Any) -> tuple[FloatArray, FloatArray, FloatArray, float]:
+    def fake_post_global(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[FloatArray, FloatArray, FloatArray, float]:
         return (
             np.ones((4, 4), dtype=np.float32),
             np.zeros(2, dtype=np.float32),
@@ -334,10 +389,16 @@ def test_orchestrated_round_uses_explicit_strategy_handler_names_without_runtime
             backend_metadata={"backend": "synthetic-local"},
         )
 
-    engine._resolve_global_registration_handler_name = MethodType(fail_global_lookup, engine)  # type: ignore[method-assign]
-    engine._resolve_local_registration_handler_name = MethodType(fail_local_lookup, engine)  # type: ignore[method-assign]
+    engine._resolve_global_registration_handler_name = MethodType(
+        fail_global_lookup, engine
+    )  # type: ignore[method-assign]
+    engine._resolve_local_registration_handler_name = MethodType(
+        fail_local_lookup, engine
+    )  # type: ignore[method-assign]
     engine._run_global_registration_native = MethodType(fake_global_native, engine)  # type: ignore[method-assign]
-    engine._compute_post_global_registration_state = MethodType(fake_post_global, engine)  # type: ignore[method-assign]
+    engine._compute_post_global_registration_state = MethodType(
+        fake_post_global, engine
+    )  # type: ignore[method-assign]
     engine._run_local_native_demons_3d = MethodType(fake_local_native, engine)  # type: ignore[method-assign]
 
     strategy = _RoundRegistrationStrategy(
@@ -351,15 +412,17 @@ def test_orchestrated_round_uses_explicit_strategy_handler_names_without_runtime
         local_default_mode="native_local_registration",
     )
 
-    round_transform, final_img_qc, backend_metadata = engine._register_round_orchestrated(
-        fov_id=1,
-        round_id=2,
-        ref_round=1,
-        ref_scope_3d=_small_volume(),
-        ref_mip_clean=_small_mip(),
-        mov_scope_3d=_small_volume(),
-        scope_descriptor=cast(dict[str, Any], _scope_descriptor()),
-        strategy=strategy,
+    round_transform, final_img_qc, backend_metadata = (
+        engine._register_round_orchestrated(
+            fov_id=1,
+            round_id=2,
+            ref_round=1,
+            ref_scope_3d=_small_volume(),
+            ref_mip_clean=_small_mip(),
+            mov_scope_3d=_small_volume(),
+            scope_descriptor=cast(dict[str, Any], _scope_descriptor()),
+            strategy=strategy,
+        )
     )
 
     assert round_transform["global_corr"] == pytest.approx(0.95)
@@ -373,10 +436,18 @@ def test_orchestrated_round_uses_explicit_strategy_handler_names_without_runtime
 def test_stubbed_successful_round_preserves_transform_contract_keys() -> None:
     engine = _make_engine()
 
-    def fake_global(self: RegistrationEngine, **kwargs: Any) -> tuple[FloatArray, float, dict[str, Any]]:
-        return np.asarray([1.0, 2.0, 3.0], dtype=np.float32), 0.91, {"backend": "synthetic"}
+    def fake_global(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[FloatArray, float, dict[str, Any]]:
+        return (
+            np.asarray([1.0, 2.0, 3.0], dtype=np.float32),
+            0.91,
+            {"backend": "synthetic"},
+        )
 
-    def fake_post_global(self: RegistrationEngine, **kwargs: Any) -> tuple[FloatArray, FloatArray, FloatArray, float]:
+    def fake_post_global(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[FloatArray, FloatArray, FloatArray, float]:
         return (
             np.ones((4, 4), dtype=np.float32),
             np.asarray([2.0, 3.0], dtype=np.float32),
@@ -394,17 +465,21 @@ def test_stubbed_successful_round_preserves_transform_contract_keys() -> None:
         )
 
     engine._run_global_registration = MethodType(fake_global, engine)  # type: ignore[method-assign]
-    engine._compute_post_global_registration_state = MethodType(fake_post_global, engine)  # type: ignore[method-assign]
+    engine._compute_post_global_registration_state = MethodType(
+        fake_post_global, engine
+    )  # type: ignore[method-assign]
     engine._dispatch_local_registration = MethodType(fake_dispatch, engine)  # type: ignore[method-assign]
 
-    round_transform, final_img_qc, backend_metadata = engine._register_round_orchestrated(
-        fov_id=1,
-        round_id=2,
-        ref_round=1,
-        ref_scope_3d=_small_volume(),
-        ref_mip_clean=_small_mip(),
-        mov_scope_3d=_small_volume(),
-        scope_descriptor=cast(dict[str, Any], _scope_descriptor()),
+    round_transform, final_img_qc, backend_metadata = (
+        engine._register_round_orchestrated(
+            fov_id=1,
+            round_id=2,
+            ref_round=1,
+            ref_scope_3d=_small_volume(),
+            ref_mip_clean=_small_mip(),
+            mov_scope_3d=_small_volume(),
+            scope_descriptor=cast(dict[str, Any], _scope_descriptor()),
+        )
     )
 
     assert set(round_transform.keys()) == {
@@ -420,6 +495,9 @@ def test_stubbed_successful_round_preserves_transform_contract_keys() -> None:
     assert round_transform["is_reference_round"] is False
     assert round_transform["flow_2d"] is None
     assert cast(FloatArray, round_transform["flow_3d"]).shape == (3, 2, 4, 4)
-    np.testing.assert_array_equal(cast(FloatArray, round_transform["global_shift_3d"]), np.asarray([1.0, 2.0, 3.0], dtype=np.float32))
+    np.testing.assert_array_equal(
+        cast(FloatArray, round_transform["global_shift_3d"]),
+        np.asarray([1.0, 2.0, 3.0], dtype=np.float32),
+    )
     np.testing.assert_array_equal(final_img_qc, np.full((4, 4), 9.0, dtype=np.float32))
     assert backend_metadata == {"backend": "synthetic-local"}
