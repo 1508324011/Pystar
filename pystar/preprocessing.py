@@ -15,7 +15,6 @@ from functools import lru_cache
 import cv2
 from skimage import exposure, morphology
 from skimage.transform import resize
-from skimage.util import img_as_ubyte
 from typing import Any, Callable, Mapping, Optional, Sequence, cast
 from numpy.typing import NDArray
 from .infrastructure import ExperimentConfig, PreprocessingStep
@@ -23,6 +22,7 @@ from ._normalization import (
     IntegerNormalizationError,
     clip_percentile_normalize,
     integer_histogram_percentile_bounds,
+    normalized_float_to_uint8,
 )
 from ._sample_artifacts import NormalizationBounds
 from ._sample_calibration import SampleManifest
@@ -1590,7 +1590,7 @@ class DataSanitizer:
         )
 
         clip_convert_started = time.perf_counter()
-        final_u8 = img_as_ubyte(np.clip(final_vol, 0, 1))
+        final_u8 = normalized_float_to_uint8(final_vol)
         clip_convert_ms = _elapsed_ms_since(clip_convert_started)
 
         write_started = time.perf_counter()
