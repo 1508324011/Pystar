@@ -16,7 +16,14 @@ import numpy as np
 import numpy.typing as npt
 from scipy.ndimage import map_coordinates
 
-from .runtime_artifacts import FieldSemantics, Flow3DSidecarDescriptor, ScopeMetadata, TransformEntry
+from .runtime_artifacts import (
+    FieldSemantics,
+    Flow3DSidecarDescriptor,
+    ScopeMetadata,
+    TransformEntry,
+    is_explicit_global_only_transform,
+    parse_global_shift_3d,
+)
 
 
 FloatArray = npt.NDArray[np.float32]
@@ -85,7 +92,9 @@ class RoundExtractionTransformPlan:
             return np.ones(len(ref_coords), dtype=bool)
         return self.scope.contains(ref_coords)
 
-    def require_coords_within_scope(self, ref_coords: FloatArray, *, operation: str) -> dict[str, object] | None:
+    def require_coords_within_scope(
+        self, ref_coords: FloatArray, *, operation: str
+    ) -> dict[str, object] | None:
         scope_payload = self.scope_public_payload()
         if self.scope is None or self.scope.coverage_mode == "full_fov":
             return scope_payload
@@ -191,7 +200,9 @@ def validate_field_semantics(
     if isinstance(transform_data, RoundExtractionTransformPlan):
         actual = _field_semantics_public_payload(transform_data.field_semantics)
     else:
-        actual_payload = None if transform_data is None else transform_data.get("_semantics")
+        actual_payload = (
+            None if transform_data is None else transform_data.get("_semantics")
+        )
         actual = _normalize_field_semantics_payload(
             actual_payload,
             field_name="transform _semantics",
@@ -238,7 +249,9 @@ def _raise_if_field_semantics_mismatch(
     expected = validation["expected"]
     actual = validation["actual"]
     if not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
-        raise ValueError(f"Field semantics mismatch for {operation}: malformed validation payload")
+        raise ValueError(
+            f"Field semantics mismatch for {operation}: malformed validation payload"
+        )
     raise ValueError(
         "Field semantics mismatch for {operation}: expected representation={expected_rep!r}, "
         "composition={expected_comp!r}; got representation={actual_rep!r}, composition={actual_comp!r}, "
@@ -304,7 +317,9 @@ def _map_coordinates_float32(
     return cast(FloatArray, np.asarray(mapped, dtype=np.float32))
 
 
-def _sparse_coordinate_bases_3d(shape: tuple[int, int, int]) -> tuple[FloatArray, FloatArray, FloatArray]:
+def _sparse_coordinate_bases_3d(
+    shape: tuple[int, int, int],
+) -> tuple[FloatArray, FloatArray, FloatArray]:
     nz, ny, nx = shape
     return (
         np.arange(nz, dtype=np.float32)[:, None, None],
@@ -320,9 +335,15 @@ def _broadcast_coordinate_views_3d(
     x_coords: npt.ArrayLike,
 ) -> list[FloatArray]:
     return [
-        cast(FloatArray, np.broadcast_to(np.asarray(z_coords, dtype=np.float32), shape)),
-        cast(FloatArray, np.broadcast_to(np.asarray(y_coords, dtype=np.float32), shape)),
-        cast(FloatArray, np.broadcast_to(np.asarray(x_coords, dtype=np.float32), shape)),
+        cast(
+            FloatArray, np.broadcast_to(np.asarray(z_coords, dtype=np.float32), shape)
+        ),
+        cast(
+            FloatArray, np.broadcast_to(np.asarray(y_coords, dtype=np.float32), shape)
+        ),
+        cast(
+            FloatArray, np.broadcast_to(np.asarray(x_coords, dtype=np.float32), shape)
+        ),
     ]
 
 
@@ -381,9 +402,12 @@ class _IntegerBoxSumPlan:
         ic_x = coords_int[:, 2]
 
         interior_mask = (
-            (ic_z - rz >= 0) & (ic_z + rz < d) &
-            (ic_y - ry >= 0) & (ic_y + ry < h) &
-            (ic_x - rx >= 0) & (ic_x + rx < w)
+            (ic_z - rz >= 0)
+            & (ic_z + rz < d)
+            & (ic_y - ry >= 0)
+            & (ic_y + ry < h)
+            & (ic_x - rx >= 0)
+            & (ic_x + rx < w)
         )
         interior_idx = np.flatnonzero(interior_mask)
         edge_idx = np.flatnonzero(~interior_mask)
@@ -410,7 +434,7 @@ class _IntegerBoxSumPlan:
         )
 
     def sample(self, img_vol: FloatArray) -> FloatArray:
-        img_shape = _shape_3d(tuple(img_vol.shape), field_name='img_vol')
+        img_shape = _shape_3d(tuple(img_vol.shape), field_name="img_vol")
         if img_shape != self.image_shape:
             raise ValueError(
                 f"box-sum plan image shape {self.image_shape} does not match img_vol shape {img_shape}"
@@ -421,7 +445,7 @@ class _IntegerBoxSumPlan:
         if self.n_spots == 0:
             return intensities
 
-        flat_img = np.ravel(img_vol, order='C')
+        flat_img = np.ravel(img_vol, order="C")
         if self.interior_idx.size:
             interior_values = np.zeros(self.interior_idx.size, dtype=np.float32)
             for flat_offset in self.flat_offsets:
@@ -437,9 +461,12 @@ class _IntegerBoxSumPlan:
                     for dx in self.x_offsets:
                         cur_x = self.edge_x + dx
                         valid_mask = (
-                            (cur_z >= 0) & (cur_z < d) &
-                            (cur_y >= 0) & (cur_y < h) &
-                            (cur_x >= 0) & (cur_x < w)
+                            (cur_z >= 0)
+                            & (cur_z < d)
+                            & (cur_y >= 0)
+                            & (cur_y < h)
+                            & (cur_x >= 0)
+                            & (cur_x < w)
                         )
                         if np.any(valid_mask):
                             edge_values[valid_mask] += img_vol[
@@ -467,7 +494,7 @@ class _CoordinateMappingSamplingPlan:
     _box_sum_plan: _IntegerBoxSumPlan
 
     def sample(self, img_vol: FloatArray) -> FloatArray:
-        img_shape = _shape_3d(tuple(img_vol.shape), field_name='img_vol')
+        img_shape = _shape_3d(tuple(img_vol.shape), field_name="img_vol")
         if img_shape != self.image_shape:
             raise ValueError(
                 f"coordinate_mapping sampling plan image shape {self.image_shape} does not match img_vol shape {img_shape}"
@@ -485,11 +512,11 @@ def _build_coordinate_mapping_sampling_plan(
 ) -> _CoordinateMappingSamplingPlan:
     """Build a private/runtime-only native coordinate-mapping sampling plan."""
 
-    image_shape = _shape_3d(tuple(img_shape), field_name='img_shape')
+    image_shape = _shape_3d(tuple(img_shape), field_name="img_shape")
     _ = require_coords_within_transform_scope(
         ref_coords,
         transform_data,
-        operation='coordinate_mapping extraction',
+        operation="coordinate_mapping extraction",
     )
     target_coords = map_spot_coordinates(
         ref_coords,
@@ -528,7 +555,7 @@ class _ImageWarpSamplingPlan:
     _box_sum_plan: _IntegerBoxSumPlan
 
     def sample(self, img_vol: FloatArray) -> FloatArray:
-        img_shape = _shape_3d(tuple(img_vol.shape), field_name='img_vol')
+        img_shape = _shape_3d(tuple(img_vol.shape), field_name="img_vol")
         if img_shape != self.image_shape:
             raise ValueError(
                 f"image_warp sampling plan image shape {self.image_shape} does not match img_vol shape {img_shape}"
@@ -558,7 +585,7 @@ def _build_image_warp_sampling_plan(
     manifest/API shape.
     """
 
-    image_shape = _shape_3d(tuple(img_shape), field_name='img_shape')
+    image_shape = _shape_3d(tuple(img_shape), field_name="img_shape")
     data: TransformData
     if isinstance(transform_data, RoundExtractionTransformPlan):
         data = transform_data
@@ -568,7 +595,7 @@ def _build_image_warp_sampling_plan(
     _ = require_coords_within_transform_scope(
         ref_coords,
         data,
-        operation='image_warp extraction',
+        operation="image_warp extraction",
     )
     _validate_image_warp_transform_for_shape(
         image_shape,
@@ -633,7 +660,9 @@ def coords_within_transform_scope(
     origin = scope["region_origin_zyx"]
     shape = scope["region_shape_zyx"]
     if not isinstance(origin, tuple) or not isinstance(shape, tuple):
-        raise ValueError("transform _scope is malformed: missing region_origin_zyx/region_shape_zyx tuples")
+        raise ValueError(
+            "transform _scope is malformed: missing region_origin_zyx/region_shape_zyx tuples"
+        )
 
     z0, y0, x0 = origin
     dz, dy, dx = shape
@@ -654,7 +683,9 @@ def _require_coords_within_scope(
     operation: str,
 ) -> dict[str, object] | None:
     if isinstance(transform_data, RoundExtractionTransformPlan):
-        return transform_data.require_coords_within_scope(ref_coords, operation=operation)
+        return transform_data.require_coords_within_scope(
+            ref_coords, operation=operation
+        )
 
     scope = get_transform_scope(transform_data)
     if scope is None or scope["coverage_mode"] == "full_fov":
@@ -688,11 +719,17 @@ def require_coords_within_transform_scope(
     return _require_coords_within_scope(ref_coords, transform_data, operation=operation)
 
 
-def _is_reference_round_transform(transform_data: Mapping[str, object], global_shift: FloatArray) -> bool:
-    marker = transform_data.get('is_reference_round')
+def _is_reference_round_transform(
+    transform_data: Mapping[str, object], global_shift: FloatArray
+) -> bool:
+    marker = transform_data.get("is_reference_round")
     if isinstance(marker, bool):
         return marker
-    return bool(np.allclose(global_shift, 0.0) and transform_data.get('flow_2d') is None and transform_data.get('flow_3d') is None)
+    return bool(
+        np.allclose(global_shift, 0.0)
+        and transform_data.get("flow_2d") is None
+        and transform_data.get("flow_3d") is None
+    )
 
 
 def _prepare_image_warp_transform(
@@ -709,20 +746,29 @@ def _prepare_image_warp_transform(
     _raise_if_field_semantics_mismatch(
         semantics_source,
         expected_field_semantics,
-        operation='image_warp extraction',
+        operation="image_warp extraction",
     )
 
-    global_shift = np.asarray(data.get('global_shift_3d', np.zeros(3, dtype=np.float32)), dtype=np.float32)
-    flow_3d = data.get('flow_3d')
-    flow_2d = data.get('flow_2d')
-    _require_materialized_flow(flow_2d, 'flow_2d')
-    _require_materialized_flow(flow_3d, 'flow_3d')
+    if "global_shift_3d" not in data:
+        raise ValueError("image_warp transform is missing required global_shift_3d")
+    global_shift = parse_global_shift_3d(
+        data["global_shift_3d"],
+        field_name="image_warp transform global_shift_3d",
+    )
+    flow_3d = data.get("flow_3d")
+    flow_2d = data.get("flow_2d")
+    _require_materialized_flow(flow_2d, "flow_2d")
+    _require_materialized_flow(flow_3d, "flow_3d")
     if flow_2d is not None:
-        raise ValueError('image_warp mode does not support 2D flow yet')
-    if flow_3d is None and not _is_reference_round_transform(data, global_shift):
+        raise ValueError("image_warp mode does not support 2D flow yet")
+    if (
+        flow_3d is None
+        and not _is_reference_round_transform(data, global_shift)
+        and not is_explicit_global_only_transform(data)
+    ):
         raise ValueError(
-            'image_warp mode requires materialized flow_3d for non-reference rounds; '
-            'coordinate_mapping is the legacy diagnostic path for non-3D transforms'
+            "image_warp mode requires materialized flow_3d for non-reference rounds; "
+            "coordinate_mapping is the legacy diagnostic path for non-3D transforms"
         )
 
     return data, cast(FloatArray, global_shift), flow_3d
@@ -733,29 +779,45 @@ def _validate_image_warp_transform_for_shape(
     transform_data: TransformData,
     *,
     expected_field_semantics: Mapping[str, str] | None = None,
-) -> None:
-    data, _, flow_3d = _prepare_image_warp_transform(transform_data, expected_field_semantics)
-    if not isinstance(flow_3d, np.ndarray):
-        return
+) -> tuple[dict[str, object], FloatArray, object]:
+    data, global_shift, flow_3d = _prepare_image_warp_transform(
+        transform_data, expected_field_semantics
+    )
+    scope = get_transform_scope(
+        transform_data
+        if isinstance(transform_data, RoundExtractionTransformPlan)
+        else data
+    )
+    if scope is not None:
+        full_volume_shape = scope.get("full_volume_shape_zyx")
+        if full_volume_shape != image_shape:
+            raise ValueError(
+                f"transform _scope full_volume_shape_zyx {full_volume_shape} does not match image volume {image_shape}"
+            )
 
-    scope = get_transform_scope(transform_data if isinstance(transform_data, RoundExtractionTransformPlan) else data)
-    if scope is not None and scope.get('coverage_mode') == 'tile_local':
-        origin = scope['region_origin_zyx']
-        region_shape = scope['region_shape_zyx']
+    if not isinstance(flow_3d, np.ndarray):
+        return data, global_shift, flow_3d
+
+    if scope is not None and scope.get("coverage_mode") == "tile_local":
+        origin = scope["region_origin_zyx"]
+        region_shape = scope["region_shape_zyx"]
         if not isinstance(origin, tuple) or not isinstance(region_shape, tuple):
-            raise ValueError('transform _scope is malformed for tile_local image_warp extraction')
+            raise ValueError(
+                "transform _scope is malformed for tile_local image_warp extraction"
+            )
         dz, dy, dx = region_shape
         if flow_3d.shape[1:] != (dz, dy, dx):
             raise ValueError(
                 f"tile_local flow_3d shape {flow_3d.shape[1:]} does not match persisted scope region {(dz, dy, dx)}"
             )
-        return
+        return data, global_shift, flow_3d
 
     if flow_3d.shape[1:] != image_shape:
         raise ValueError(
             f"image_warp flow_3d shape {flow_3d.shape[1:]} does not match image volume {image_shape}; "
-            'persist explicit _scope metadata for tile_local artifacts'
+            "persist explicit _scope metadata for tile_local artifacts"
         )
+    return data, global_shift, flow_3d
 
 
 def map_spot_coordinates(
@@ -787,31 +849,35 @@ def map_spot_coordinates(
     _raise_if_field_semantics_mismatch(
         transform_data,
         expected_field_semantics,
-        operation='coordinate_mapping replay',
+        operation="coordinate_mapping replay",
     )
     scope = _require_coords_within_scope(
         ref_coords,
         transform_data,
-        operation='coordinate_mapping replay',
+        operation="coordinate_mapping replay",
     )
 
     mapped = ref_coords.copy().astype(np.float32)
-    global_shift = np.asarray(data.get('global_shift_3d', np.zeros(3, dtype=np.float32)), dtype=np.float32)
+    global_shift = np.asarray(
+        data.get("global_shift_3d", np.zeros(3, dtype=np.float32)), dtype=np.float32
+    )
     mapped -= global_shift
 
-    flow_2d = data.get('flow_2d')
-    flow_3d = data.get('flow_3d')
-    _require_materialized_flow(flow_2d, 'flow_2d')
-    _require_materialized_flow(flow_3d, 'flow_3d')
+    flow_2d = data.get("flow_2d")
+    flow_3d = data.get("flow_3d")
+    _require_materialized_flow(flow_2d, "flow_2d")
+    _require_materialized_flow(flow_3d, "flow_3d")
     flow = flow_2d if flow_2d is not None else flow_3d
 
     if flow is not None:
         if isinstance(flow, np.ndarray) and flow.ndim == 3:
-            if scope is not None and scope.get('coverage_mode') == 'tile_local':
-                origin = scope['region_origin_zyx']
-                region_shape = scope['region_shape_zyx']
+            if scope is not None and scope.get("coverage_mode") == "tile_local":
+                origin = scope["region_origin_zyx"]
+                region_shape = scope["region_shape_zyx"]
                 if not isinstance(origin, tuple) or not isinstance(region_shape, tuple):
-                    raise ValueError('transform _scope is malformed for tile_local coordinate_mapping replay')
+                    raise ValueError(
+                        "transform _scope is malformed for tile_local coordinate_mapping replay"
+                    )
                 _, y0, x0 = origin
                 _, h, w = region_shape
                 if flow.shape[1:] != (h, w):
@@ -828,22 +894,24 @@ def map_spot_coordinates(
                 flow[0],
                 [sample_y, sample_x],
                 order=1,
-                mode='nearest',
+                mode="nearest",
             )
             dx = _map_coordinates_float32(
                 flow[1],
                 [sample_y, sample_x],
                 order=1,
-                mode='nearest',
+                mode="nearest",
             )
             mapped[:, 1] += dy
             mapped[:, 2] += dx
         elif isinstance(flow, np.ndarray) and flow.ndim == 4:
-            if scope is not None and scope.get('coverage_mode') == 'tile_local':
-                origin = scope['region_origin_zyx']
-                region_shape = scope['region_shape_zyx']
+            if scope is not None and scope.get("coverage_mode") == "tile_local":
+                origin = scope["region_origin_zyx"]
+                region_shape = scope["region_shape_zyx"]
                 if not isinstance(origin, tuple) or not isinstance(region_shape, tuple):
-                    raise ValueError('transform _scope is malformed for tile_local coordinate_mapping replay')
+                    raise ValueError(
+                        "transform _scope is malformed for tile_local coordinate_mapping replay"
+                    )
                 z0, y0, x0 = origin
                 d, h, w = region_shape
                 if flow.shape[1:] != (d, h, w):
@@ -862,19 +930,19 @@ def map_spot_coordinates(
                 flow[0],
                 [sample_z, sample_y, sample_x],
                 order=1,
-                mode='nearest',
+                mode="nearest",
             )
             dy = _map_coordinates_float32(
                 flow[1],
                 [sample_z, sample_y, sample_x],
                 order=1,
-                mode='nearest',
+                mode="nearest",
             )
             dx = _map_coordinates_float32(
                 flow[2],
                 [sample_z, sample_y, sample_x],
                 order=1,
-                mode='nearest',
+                mode="nearest",
             )
             mapped[:, 0] += dz
             mapped[:, 1] += dy
@@ -883,7 +951,9 @@ def map_spot_coordinates(
     return np.asarray(mapped, dtype=np.float32)
 
 
-def extract_box_sum_integer(img_vol: FloatArray, coords: FloatArray, box_size: tuple[int, int, int] = (1, 3, 3)) -> FloatArray:
+def extract_box_sum_integer(
+    img_vol: FloatArray, coords: FloatArray, box_size: tuple[int, int, int] = (1, 3, 3)
+) -> FloatArray:
     """Sum a centered integer box around each coordinate.
 
     Coordinates are rounded to the nearest voxel before summation. `box_size` is
@@ -892,7 +962,7 @@ def extract_box_sum_integer(img_vol: FloatArray, coords: FloatArray, box_size: t
     zero; they are not renormalized by the number of in-bounds voxels. This
     matches the fail-simple box-sum semantics used by the pipeline miners.
     """
-    image_shape = _shape_3d(tuple(img_vol.shape), field_name='img_vol')
+    image_shape = _shape_3d(tuple(img_vol.shape), field_name="img_vol")
     return _IntegerBoxSumPlan.from_coords(
         image_shape=image_shape,
         coords=coords,
@@ -912,15 +982,19 @@ def warp_volume_to_reference(
     reference round. The implementation uses inverse sampling: reference grid
     coordinates are shifted by `-global_shift_3d`, then optional 3D residual
     fields are applied before interpolation. Non-reference rounds in
-    `image_warp` mode require a materialized `flow_3d`; 2D flow is rejected
-    because it cannot define a full volumetric warp.
+    `image_warp` mode require a materialized `flow_3d` unless explicitly marked
+    as an accepted low-correlation global-only transform; 2D flow is rejected.
 
     Tile-local transforms are allowed only when `_scope` precisely describes
     the covered subvolume. In that mode only the scoped region is locally
     deformed and stitched back into the full warped volume.
     """
-    data, global_shift, flow_3d = _prepare_image_warp_transform(transform_data, expected_field_semantics)
-    img_shape = _shape_3d(img_vol.shape, field_name='img_vol')
+    img_shape = _shape_3d(img_vol.shape, field_name="img_vol")
+    data, global_shift, flow_3d = _validate_image_warp_transform_for_shape(
+        img_shape,
+        transform_data,
+        expected_field_semantics=expected_field_semantics,
+    )
     z_coords, y_coords, x_coords = _sparse_coordinate_bases_3d(img_shape)
     warped = _map_coordinates_float32(
         img_vol,
@@ -931,7 +1005,7 @@ def warp_volume_to_reference(
             x_coords - global_shift[2],
         ),
         order=1,
-        mode='constant',
+        mode="constant",
         cval=0.0,
         prefilter=False,
     )
@@ -940,12 +1014,18 @@ def warp_volume_to_reference(
         return warped
 
     flow_arr = np.asarray(flow_3d, dtype=np.float32)
-    scope = get_transform_scope(transform_data if isinstance(transform_data, RoundExtractionTransformPlan) else data)
-    if scope is not None and scope.get('coverage_mode') == 'tile_local':
-        origin = scope['region_origin_zyx']
-        region_shape = scope['region_shape_zyx']
+    scope = get_transform_scope(
+        transform_data
+        if isinstance(transform_data, RoundExtractionTransformPlan)
+        else data
+    )
+    if scope is not None and scope.get("coverage_mode") == "tile_local":
+        origin = scope["region_origin_zyx"]
+        region_shape = scope["region_shape_zyx"]
         if not isinstance(origin, tuple) or not isinstance(region_shape, tuple):
-            raise ValueError('transform _scope is malformed for tile_local image_warp extraction')
+            raise ValueError(
+                "transform _scope is malformed for tile_local image_warp extraction"
+            )
         z0, y0, x0 = origin
         dz, dy, dx = region_shape
         if flow_arr.shape[1:] != (dz, dy, dx):
@@ -954,7 +1034,9 @@ def warp_volume_to_reference(
             )
         z1, y1, x1 = z0 + dz, y0 + dy, x0 + dx
         warped_region = warped[z0:z1, y0:y1, x0:x1]
-        warped_region_shape = _shape_3d(warped_region.shape, field_name='tile_local warped region')
+        warped_region_shape = _shape_3d(
+            warped_region.shape, field_name="tile_local warped region"
+        )
         local_z, local_y, local_x = _sparse_coordinate_bases_3d(warped_region_shape)
         warped_local = _map_coordinates_float32(
             warped_region,
@@ -965,7 +1047,7 @@ def warp_volume_to_reference(
                 local_x + flow_arr[2],
             ),
             order=1,
-            mode='constant',
+            mode="constant",
             cval=0.0,
             prefilter=False,
         )
@@ -976,10 +1058,10 @@ def warp_volume_to_reference(
     if flow_arr.shape[1:] != warped.shape:
         raise ValueError(
             f"image_warp flow_3d shape {flow_arr.shape[1:]} does not match image volume {warped.shape}; "
-            'persist explicit _scope metadata for tile_local artifacts'
+            "persist explicit _scope metadata for tile_local artifacts"
         )
 
-    warped_shape = _shape_3d(warped.shape, field_name='warped image volume')
+    warped_shape = _shape_3d(warped.shape, field_name="warped image volume")
     z_coords, y_coords, x_coords = _sparse_coordinate_bases_3d(warped_shape)
     return _map_coordinates_float32(
         warped,
@@ -990,7 +1072,7 @@ def warp_volume_to_reference(
             x_coords + flow_arr[2],
         ),
         order=1,
-        mode='constant',
+        mode="constant",
         cval=0.0,
         prefilter=False,
     )
@@ -1001,7 +1083,7 @@ def extract_signal_volume(
     ref_coords: FloatArray,
     transform_data: TransformData,
     box_size: tuple[int, int, int] = (1, 3, 3),
-    transform_application_mode: str = 'coordinate_mapping',
+    transform_application_mode: str = "coordinate_mapping",
     expected_field_semantics: Mapping[str, str] | None = None,
 ) -> FloatArray:
     """Extract one intensity vector for one round/channel volume.
@@ -1021,10 +1103,12 @@ def extract_signal_volume(
     _ = require_coords_within_transform_scope(
         ref_coords,
         data,
-        operation='image_warp extraction' if transform_application_mode == 'image_warp' else 'coordinate_mapping extraction',
+        operation="image_warp extraction"
+        if transform_application_mode == "image_warp"
+        else "coordinate_mapping extraction",
     )
 
-    if transform_application_mode == 'coordinate_mapping':
+    if transform_application_mode == "coordinate_mapping":
         target_coords = map_spot_coordinates(
             ref_coords,
             data,
@@ -1032,7 +1116,7 @@ def extract_signal_volume(
         )
         return extract_box_sum_integer(img_vol, target_coords, box_size)
 
-    if transform_application_mode == 'image_warp':
+    if transform_application_mode == "image_warp":
         return _build_image_warp_sampling_plan(
             img_shape=tuple(img_vol.shape),
             ref_coords=ref_coords,
@@ -1041,4 +1125,6 @@ def extract_signal_volume(
             expected_field_semantics=expected_field_semantics,
         ).sample(img_vol)
 
-    raise ValueError(f'Unsupported transform application mode: {transform_application_mode}')
+    raise ValueError(
+        f"Unsupported transform application mode: {transform_application_mode}"
+    )
