@@ -1,4 +1,4 @@
-"""Canonical per-FOV output path helpers for the PyStar I/O facade.
+"""Canonical per-position and sample output path helpers for the PyStar I/O facade.
 
 This module owns the concrete path construction logic for the stable
 ``pystar.io`` facade. Userspace should keep importing these helpers from
@@ -6,7 +6,39 @@ This module owns the concrete path construction logic for the stable
 without changing any path or filename contract.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
+import re
+
+
+_SAMPLE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+@dataclass(frozen=True, slots=True)
+class SampleIdentifierPathError(ValueError):
+    sample_id: str
+
+    def __str__(self) -> str:
+        return "sample_id must match the configured sample identifier safety rules"
+
+
+def _validated_sample_id(sample_id: str) -> str:
+    if _SAMPLE_ID_PATTERN.fullmatch(sample_id) is None:
+        raise SampleIdentifierPathError(sample_id)
+    return sample_id
+
+
+def _validated_run_id(run_id: str) -> str:
+    if _RUN_ID_PATTERN.fullmatch(run_id) is None:
+        raise ValueError("run_id must match sample calibration path safety rules")
+    return run_id
+
+
+def _sample_artifact_path(
+    output_root: Path, sample_id: str, filename_suffix: str
+) -> Path:
+    return output_root / f"sample_{_validated_sample_id(sample_id)}_{filename_suffix}"
 
 
 def _build_fov_output_paths(base_dir: Path, fov_id: int) -> dict[str, Path]:
@@ -59,3 +91,72 @@ def get_provenance_summary_path(base_dir: Path, fov_id: int) -> Path:
 
 def get_flow_3d_sidecar_filename(fov_id: int, round_id: int) -> str:
     return f"transforms_fov_{fov_id}_round_{round_id}_flow_3d.npy"
+
+
+def get_sample_manifest_path(output_root: Path, sample_id: str) -> Path:
+    return _sample_artifact_path(output_root, sample_id, "manifest.json")
+
+
+def get_sample_normalization_bounds_path(output_root: Path, sample_id: str) -> Path:
+    return _sample_artifact_path(output_root, sample_id, "normalization_bounds.json")
+
+
+def get_sample_input_qc_path(output_root: Path, sample_id: str) -> Path:
+    return _sample_artifact_path(output_root, sample_id, "input_qc.tsv")
+
+
+def get_sample_calibration_run_dir(
+    output_root: Path, sample_id: str, run_id: str
+) -> Path:
+    return (
+        output_root
+        / "sample_calibration_runs"
+        / f"sample_{_validated_sample_id(sample_id)}"
+        / _validated_run_id(run_id)
+    )
+
+
+def get_sample_calibration_partial_path(
+    output_root: Path, sample_id: str, run_id: str, shard_id: int
+) -> Path:
+    if shard_id <= 0:
+        raise ValueError("shard_id must be positive")
+    return (
+        get_sample_calibration_run_dir(output_root, sample_id, run_id)
+        / "partials"
+        / f"shard_{shard_id:04d}_partial.json"
+    )
+
+
+def get_sample_calibration_release_manifest_path(
+    output_root: Path, sample_id: str, run_id: str
+) -> Path:
+    return _sample_artifact_path(
+        get_sample_calibration_run_dir(output_root, sample_id, run_id) / "release",
+        sample_id,
+        "manifest.json",
+    )
+
+
+def get_sample_calibration_release_bounds_path(
+    output_root: Path, sample_id: str, run_id: str
+) -> Path:
+    return _sample_artifact_path(
+        get_sample_calibration_run_dir(output_root, sample_id, run_id) / "release",
+        sample_id,
+        "normalization_bounds.json",
+    )
+
+
+def get_sample_calibration_release_qc_path(
+    output_root: Path, sample_id: str, run_id: str
+) -> Path:
+    return _sample_artifact_path(
+        get_sample_calibration_run_dir(output_root, sample_id, run_id) / "release",
+        sample_id,
+        "input_qc.tsv",
+    )
+
+
+def get_sample_calibration_marker_path(output_root: Path, sample_id: str) -> Path:
+    return _sample_artifact_path(output_root, sample_id, "calibration_complete.json")
