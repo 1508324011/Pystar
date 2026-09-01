@@ -1,79 +1,124 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-import shutil
 
 import numpy as np
 
-from ._io_paths import get_sample_calibration_invocation_dir, get_sample_shared_path
-from ._sample_artifacts import (
-    NormalizationBoundsGroup,
-    SAMPLE_SHARED_SCHEMA,
-    SAMPLE_SHARED_SCHEMA_VERSION,
-    SampleSharedArtifact,
-    SampleSharedPosition,
-    SampleSharedVolume,
-    write_sample_shared_artifact,
-)
 from ._sample_calibration import (
     HistogramObservation,
     NormalizationSpec,
+    SampleManifest,
+    SampleManifestVolume,
     calibrate_histograms,
 )
 from ._sample_calibration_partials import (
+    SampleCalibrationPartial,
+    SampleCalibrationPartialVolume,
     load_sample_calibration_partial,
 )
-from ._sample_calibration_plan import (
-    SampleCalibrationPartial,
-    SampleCalibrationPartialExpectation,
-    SampleCalibrationPathRecord,
-    SampleCalibrationPlan,
+from ._sample_calibration_plan import SampleCalibrationPlan
+from ._sample_calibration_publication import (
+    SampleCalibrationRelease,
+    publish_sample_calibration_release,
 )
-from .infrastructure import ExperimentConfig
+
+
+@dataclass(frozen=True, slots=True)
+class SampleCalibrationPartialDirectoryError(ValueError):
+    partial_dir: Path
+
+    def __str__(self) -> str:
+        return f"sample calibration partial directory is invalid: {self.partial_dir}"
+
+
+@dataclass(frozen=True, slots=True)
+class UnexpectedSampleCalibrationPartialEntryError(ValueError):
+    partial_dir: Path
+    entry_names: tuple[str, ...]
+
+    def __str__(self) -> str:
+        return (
+            "unexpected sample calibration partial artifacts in "
+            f"{self.partial_dir}: {', '.join(self.entry_names)}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedSampleCalibrationPartialEntryError(ValueError):
+    path: Path
+
+    def __str__(self) -> str:
+        return f"sample calibration partial is not a regular file: {self.path}"
 
 
 def reduce_sample_calibration_partials(
-    config: ExperimentConfig,
+    config,
     plan: SampleCalibrationPlan,
     normalizer: NormalizationSpec,
-) -> SampleSharedArtifact:
+) -> SampleCalibrationRelease:
     output_root = Path(config.pipeline.output.directory)
-    workspace = get_sample_calibration_invocation_dir(
-        output_root, plan.sample_id, plan.invocation_id
+    _reject_unexpected_partial_artifacts(output_root, plan)
+    partials = tuple(
+        _load_expected_partial(output_root, plan, shard_id)
+        for shard_id in range(1, len(plan.shards) + 1)
     )
-    try:
-        partials = tuple(
-            _load_expected_partial(output_root, plan, shard_id)
-            for shard_id in range(1, len(plan.shards) + 1)
+    volumes = _ordered_volumes(plan, partials)
+    manifest = _manifest_from_volumes(plan, volumes)
+    bounds = calibrate_histograms(
+        _observations_from_partials(partials),
+        _normalizer_min_percentile(normalizer),
+        _normalizer_max_percentile(normalizer),
+    )
+    return publish_sample_calibration_release(
+        output_root, plan, manifest, bounds, tuple(volumes)
+    )
+
+
+def _reject_unexpected_partial_artifacts(
+    output_root: Path, plan: SampleCalibrationPlan
+) -> None:
+    expected_paths = tuple(
+        plan.partial_path(output_root, shard) for shard in plan.shards
+    )
+    expected_set = frozenset(expected_paths)
+    partial_dir = expected_paths[0].parent
+    if partial_dir.is_symlink() or not partial_dir.is_dir():
+        raise SampleCalibrationPartialDirectoryError(partial_dir=partial_dir)
+    direct_entries = tuple(partial_dir.iterdir())
+    unexpected_names = tuple(
+        path.name
+        for path in sorted(direct_entries, key=lambda entry: entry.name)
+        if path not in expected_set
+    )
+    if unexpected_names:
+        raise UnexpectedSampleCalibrationPartialEntryError(
+            partial_dir=partial_dir, entry_names=unexpected_names
         )
-        bounds = calibrate_histograms(
-            _observations_from_partials(partials),
-            _normalizer_min_percentile(normalizer),
-            _normalizer_max_percentile(normalizer),
-        )
-        artifact = _shared_artifact_from_partials(plan, partials, bounds.groups)
-        write_sample_shared_artifact(
-            get_sample_shared_path(output_root, plan.sample_id), artifact
-        )
-        return artifact
-    finally:
-        _remove_invocation_workspace(workspace)
+    for path in expected_paths:
+        if path.is_symlink() or not path.is_file():
+            raise ExpectedSampleCalibrationPartialEntryError(path=path)
 
 
 def _load_expected_partial(
     output_root: Path, plan: SampleCalibrationPlan, shard_id: int
 ) -> SampleCalibrationPartial:
     shard = plan.shards[shard_id - 1]
-    expectation = SampleCalibrationPartialExpectation(
-        invocation_id=plan.invocation_id,
-        sample_id=plan.sample_id,
-        shard_id=shard.shard_id,
-        position_ids=shard.position_ids,
-        groups=plan.required_groups,
+    partial = load_sample_calibration_partial(plan.partial_path(output_root, shard))
+    if partial.run_id != plan.run_id or partial.sample_id != plan.sample_id:
+        raise ValueError("sample calibration partial does not match plan")
+    if partial.shard_id != shard.shard_id:
+        raise ValueError("sample calibration partial shard_id does not match plan")
+    if partial.position_ids != shard.position_ids:
+        raise ValueError("sample calibration partial positions do not match plan")
+    if partial.status != "complete":
+        raise ValueError("sample calibration partial is not complete")
+    group_keys = tuple(
+        (group.key.round_id, group.key.channel_id) for group in partial.groups
     )
-    return load_sample_calibration_partial(
-        plan.partial_path(output_root, shard), expectation
-    )
+    if group_keys != plan.required_groups:
+        raise ValueError("sample calibration partial groups do not match plan")
+    return partial
 
 
 def _normalizer_min_percentile(normalizer: NormalizationSpec) -> float:
@@ -90,6 +135,58 @@ def _normalizer_max_percentile(normalizer: NormalizationSpec) -> float:
     return float(value)
 
 
+def _ordered_volumes(
+    plan: SampleCalibrationPlan,
+    partials: tuple[SampleCalibrationPartial, ...],
+) -> tuple[SampleCalibrationPartialVolume, ...]:
+    by_key = {
+        (volume.position_id, volume.round_id, volume.channel_id): volume
+        for partial in partials
+        for volume in partial.volumes
+    }
+    ordered: list[SampleCalibrationPartialVolume] = []
+    for task in plan.tasks:
+        for round_id, channel_id in plan.required_groups:
+            key = (task.position_id, round_id, channel_id)
+            try:
+                volume = by_key[key]
+            except KeyError as exc:
+                raise ValueError(
+                    "sample calibration partial volumes are incomplete"
+                ) from exc
+            if volume.status != "readable":
+                raise ValueError(
+                    "sample calibration partial contains unreadable volume"
+                )
+            ordered.append(volume)
+    if len(ordered) != len(by_key):
+        raise ValueError(
+            "sample calibration partial volumes contain unexpected entries"
+        )
+    return tuple(ordered)
+
+
+def _manifest_from_volumes(
+    plan: SampleCalibrationPlan,
+    volumes: tuple[SampleCalibrationPartialVolume, ...],
+) -> SampleManifest:
+    return SampleManifest(
+        schema_name="pystar.sample_manifest",
+        schema_version=1,
+        sample_id=plan.sample_id,
+        volumes=tuple(
+            SampleManifestVolume(
+                sample_id=volume.sample_id,
+                position_id=volume.position_id,
+                round_id=volume.round_id,
+                channel_id=volume.channel_id,
+                source_path=volume.source_path,
+            )
+            for volume in volumes
+        ),
+    )
+
+
 def _observations_from_partials(
     partials: tuple[SampleCalibrationPartial, ...],
 ) -> tuple[HistogramObservation, ...]:
@@ -97,68 +194,9 @@ def _observations_from_partials(
         HistogramObservation(
             key=group.key,
             dtype=group.dtype,
-            histogram=group.histogram.astype(np.int64, copy=False),
-            pixel_count=int(group.histogram.sum()),
+            histogram=np.asarray(group.bins, dtype=np.int64),
+            pixel_count=group.pixel_count,
         )
         for partial in partials
         for group in partial.groups
     )
-
-
-def _shared_artifact_from_partials(
-    plan: SampleCalibrationPlan,
-    partials: tuple[SampleCalibrationPartial, ...],
-    groups: tuple[NormalizationBoundsGroup, ...],
-) -> SampleSharedArtifact:
-    bounds_by_key = {
-        (int(group.key.round_id), int(group.key.channel_id)): group for group in groups
-    }
-    paths_by_key = {
-        (record.position_id, record.round_id, record.channel_id): record
-        for partial in partials
-        for record in partial.paths
-    }
-    positions: list[SampleSharedPosition] = []
-    for position_id in tuple(
-        dict.fromkeys(int(task.position_id) for task in plan.tasks)
-    ):
-        positions.append(
-            SampleSharedPosition(
-                position_id=position_id,
-                volumes=tuple(
-                    _shared_volume(
-                        paths_by_key[(position_id, round_id, channel_id)], bounds_by_key
-                    )
-                    for round_id, channel_id in plan.required_groups
-                ),
-            )
-        )
-    return SampleSharedArtifact(
-        schema_name=SAMPLE_SHARED_SCHEMA,
-        schema_version=SAMPLE_SHARED_SCHEMA_VERSION,
-        sample_id=plan.sample_id,
-        positions=tuple(positions),
-    )
-
-
-def _shared_volume(
-    record: SampleCalibrationPathRecord,
-    bounds_by_key: dict[tuple[int, int], NormalizationBoundsGroup],
-) -> SampleSharedVolume:
-    group = bounds_by_key[(record.round_id, record.channel_id)]
-    return SampleSharedVolume(
-        round_id=record.round_id,
-        channel_id=record.channel_id,
-        source_path=Path(record.source_path),
-        dtype=group.dtype,
-        lower=float(group.lower),
-        upper=float(group.upper),
-    )
-
-
-def _remove_invocation_workspace(workspace: Path) -> None:
-    if workspace.is_symlink():
-        workspace.unlink()
-        return
-    if workspace.exists():
-        shutil.rmtree(workspace)
