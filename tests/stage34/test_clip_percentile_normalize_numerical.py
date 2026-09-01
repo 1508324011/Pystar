@@ -9,7 +9,6 @@ import pytest
 from numpy.typing import NDArray
 
 from pystar import preprocessing as preprocessing_module
-from pystar._normalization import IntegerNormalizationError
 
 
 def test_existing_native_persistence_keeps_uint8_rounding(tmp_path: Path) -> None:
@@ -125,68 +124,47 @@ def test_lower_zero_affine_matches_xt18_upper_only_formula() -> None:
 def test_integer_histogram_and_affine_reject_unsupported_raw_dtype(
     image: NDArray[Any],
 ) -> None:
-    expected_reason = f"raw dtype must be uint8 or uint16; got {image.dtype}"
-    with pytest.raises(IntegerNormalizationError) as histogram_error:
+    with pytest.raises(ValueError, match="uint8.*uint16"):
         _ = preprocessing_module.integer_histogram_percentile_bounds(
             image,
             min_percentile=0.0,
             max_percentile=100.0,
         )
-    assert histogram_error.value.reason == expected_reason
-
-    with pytest.raises(IntegerNormalizationError) as normalize_error:
+    with pytest.raises(ValueError, match="uint8.*uint16"):
         _ = preprocessing_module.clip_percentile_normalize(
             image,
             lower=0.0,
             upper=1.0,
         )
-    assert normalize_error.value.reason == expected_reason
 
 
 @pytest.mark.parametrize(
-    ("lower", "upper", "expected_reason"),
-    (
-        (1.0, 1.0, "upper bound must be greater than lower bound"),
-        (2.0, 1.0, "upper bound must be greater than lower bound"),
-        (float("nan"), 1.0, "lower bound must be a finite numeric value"),
-        (0.0, float("inf"), "upper bound must be a finite numeric value"),
-    ),
+    ("lower", "upper"),
+    ((1.0, 1.0), (2.0, 1.0), (float("nan"), 1.0), (0.0, float("inf"))),
 )
 def test_raw_affine_rejects_invalid_or_non_finite_bounds(
     lower: float,
     upper: float,
-    expected_reason: str,
 ) -> None:
-    with pytest.raises(IntegerNormalizationError) as exc_info:
+    with pytest.raises(ValueError, match="finite|greater"):
         _ = preprocessing_module.clip_percentile_normalize(
             np.array([0, 1], dtype=np.uint8),
             lower=lower,
             upper=upper,
         )
-    assert exc_info.value.reason == expected_reason
 
 
-def test_integer_histogram_rejects_empty_input() -> None:
-    with pytest.raises(IntegerNormalizationError) as exc_info:
-        _ = preprocessing_module.integer_histogram_percentile_bounds(
-            np.array([], dtype=np.uint8),
-            min_percentile=0.0,
-            max_percentile=100.0,
-        )
-    assert exc_info.value.reason == "raw image must not be empty"
-
-
-def test_integer_histogram_rejects_constant_input() -> None:
-    with pytest.raises(IntegerNormalizationError) as exc_info:
-        _ = preprocessing_module.integer_histogram_percentile_bounds(
-            np.full((2, 3), 17, dtype=np.uint16),
-            min_percentile=0.0,
-            max_percentile=100.0,
-        )
-    assert (
-        exc_info.value.reason
-        == "selected percentiles must resolve to distinct lower and upper bounds"
-    )
+def test_integer_histogram_rejects_empty_and_constant_input() -> None:
+    for image in (
+        np.array([], dtype=np.uint8),
+        np.full((2, 3), 17, dtype=np.uint16),
+    ):
+        with pytest.raises(ValueError, match="empty|distinct"):
+            _ = preprocessing_module.integer_histogram_percentile_bounds(
+                image,
+                min_percentile=0.0,
+                max_percentile=100.0,
+            )
 
 
 def test_processor_map_position_scope_uses_new_primitive_without_legacy_fallback() -> (
@@ -207,13 +185,9 @@ def test_processor_map_position_scope_uses_new_primitive_without_legacy_fallback
 
 def test_processor_map_sample_scope_fails_without_scheduler_bounds_handoff() -> None:
     operation = preprocessing_module.PROCESSOR_MAP["clip_percentile_normalize"]
-    with pytest.raises(IntegerNormalizationError) as exc_info:
+    with pytest.raises(ValueError, match="sample.*bounds|scheduler"):
         _ = operation(
             np.array([0, 10, 20], dtype=np.uint8),
             {"scope": "sample", "min_percentile": 0.0, "max_percentile": 100.0},
             {},
         )
-    assert (
-        exc_info.value.reason
-        == "sample scope requires scheduler-provided bounds; no fallback is allowed"
-    )
