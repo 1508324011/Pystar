@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Literal
+from typing import Final, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -19,22 +20,11 @@ from ._sample_artifacts import (
     SAMPLE_NORMALIZATION_BOUNDS_SCHEMA,
     SAMPLE_NORMALIZATION_BOUNDS_SCHEMA_VERSION,
 )
-from ._normalization import (
-    INTEGER_HISTOGRAM_LENGTHS,
-    GroupedIntegerHistogram,
-    IntegerHistogram,
-    IntegerHistogramDtype,
-    IntegerNormalizationError,
-    integer_histogram_for_image,
-    integer_histogram_percentile,
-    integer_percentile_range,
-    pool_integer_histogram_bounds,
-)
 from .infrastructure import ExperimentConfig
 
 
-HistogramDtype = IntegerHistogramDtype
-HISTOGRAM_LENGTHS = INTEGER_HISTOGRAM_LENGTHS
+HistogramDtype = Literal["uint8", "uint16"]
+HISTOGRAM_LENGTHS: Final[dict[HistogramDtype, int]] = {"uint8": 256, "uint16": 65536}
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,28 +190,34 @@ class HistogramCalibrationError(ValueError):
 
 def histogram_for_pixels(pixels: np.ndarray) -> tuple[HistogramDtype, np.ndarray, int]:
     """Return an exact fixed-width histogram without concatenating raw volumes."""
-    try:
-        histogram = integer_histogram_for_image(pixels)
-    except IntegerNormalizationError as exc:
-        raise HistogramCalibrationError(exc.reason) from exc
-    return histogram.dtype, histogram.bins, histogram.pixel_count
+    dtype = pixels.dtype
+    if dtype == np.dtype("uint8"):
+        histogram_dtype: HistogramDtype = "uint8"
+    elif dtype == np.dtype("uint16"):
+        histogram_dtype = "uint16"
+    else:
+        raise HistogramCalibrationError(f"unsupported dtype {dtype}")
+
+    histogram = np.bincount(
+        pixels.reshape(-1), minlength=HISTOGRAM_LENGTHS[histogram_dtype]
+    ).astype(np.int64, copy=False)
+    return histogram_dtype, histogram, int(pixels.size)
 
 
 def quantile_from_histogram(histogram: np.ndarray, quantile: float) -> float:
     """Compute a rank-interpolated quantile from an integer histogram."""
-    try:
-        return integer_histogram_percentile(
-            IntegerHistogram(
-                dtype="uint16"
-                if len(histogram) == HISTOGRAM_LENGTHS["uint16"]
-                else "uint8",
-                bins=histogram.astype(np.int64, copy=False),
-                pixel_count=int(histogram.sum()),
-            ),
-            quantile * 100.0,
-        )
-    except IntegerNormalizationError as exc:
-        raise HistogramCalibrationError(exc.reason) from exc
+    total = int(histogram.sum())
+    if total <= 0:
+        raise HistogramCalibrationError("a calibration group contains no pixels")
+
+    rank = (total - 1) * quantile
+    lower_rank = math.floor(rank)
+    upper_rank = math.ceil(rank)
+    cumulative = np.cumsum(histogram)
+    lower_value = int(np.searchsorted(cumulative, lower_rank + 1, side="left"))
+    upper_value = int(np.searchsorted(cumulative, upper_rank + 1, side="left"))
+    fraction = rank - lower_rank
+    return (1.0 - fraction) * lower_value + fraction * upper_value
 
 
 def calibrate_histograms(
@@ -230,45 +226,55 @@ def calibrate_histograms(
     max_percentile: float,
 ) -> NormalizationBounds:
     """Pool group histograms and construct validated reusable normalization bounds."""
-    try:
-        percentile_range = integer_percentile_range(
-            min_percentile=min_percentile,
-            max_percentile=max_percentile,
+    if not 0.0 <= min_percentile < max_percentile <= 100.0:
+        raise HistogramCalibrationError(
+            "percentiles must satisfy 0 <= min_percentile < max_percentile <= 100"
         )
-        pooled_bounds = pool_integer_histogram_bounds(
-            tuple(
-                GroupedIntegerHistogram(
-                    group_key=(observation.key.round_id, observation.key.channel_id),
-                    histogram=IntegerHistogram(
-                        dtype=observation.dtype,
-                        bins=observation.histogram,
-                        pixel_count=observation.pixel_count,
-                    ),
-                )
-                for observation in observations
-            ),
-            percentile_range,
-        )
-    except IntegerNormalizationError as exc:
-        raise HistogramCalibrationError(exc.reason) from exc
+
+    pooled: dict[tuple[int, int], tuple[HistogramDtype, np.ndarray, int]] = {}
+    for observation in observations:
+        group_key = (observation.key.round_id, observation.key.channel_id)
+        existing = pooled.get(group_key)
+        if existing is None:
+            pooled[group_key] = (
+                observation.dtype,
+                observation.histogram.copy(),
+                observation.pixel_count,
+            )
+            continue
+        dtype, histogram, pixel_count = existing
+        if dtype != observation.dtype:
+            raise HistogramCalibrationError(
+                "mixed dtype in group "
+                f"(round={observation.key.round_id}, channel={observation.key.channel_id})"
+            )
+        histogram += observation.histogram
+        pooled[group_key] = (dtype, histogram, pixel_count + observation.pixel_count)
 
     groups: list[NormalizationBoundsGroup] = []
-    for bound in pooled_bounds:
+    for (round_id, channel_id), (dtype, histogram, pixel_count) in pooled.items():
+        lower = quantile_from_histogram(histogram, min_percentile / 100.0)
+        upper = quantile_from_histogram(histogram, max_percentile / 100.0)
         try:
             groups.append(
                 NormalizationBoundsGroup(
                     key=NormalizationBoundsGroupKey(
-                        round_id=bound.group_key[0],
-                        channel_id=bound.group_key[1],
+                        round_id=round_id,
+                        channel_id=channel_id,
                     ),
-                    dtype=bound.dtype,
-                    lower=bound.lower,
-                    upper=bound.upper,
-                    pixel_count=bound.pixel_count,
+                    dtype=dtype,
+                    lower=lower,
+                    upper=upper,
+                    pixel_count=pixel_count,
                 )
             )
         except ValueError as exc:
             raise HistogramCalibrationError(str(exc)) from exc
+
+    if not groups:
+        raise HistogramCalibrationError(
+            "no sequencing-channel histograms were collected"
+        )
     return NormalizationBounds(
         schema_name=SAMPLE_NORMALIZATION_BOUNDS_SCHEMA,
         schema_version=SAMPLE_NORMALIZATION_BOUNDS_SCHEMA_VERSION,
