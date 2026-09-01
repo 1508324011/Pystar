@@ -47,6 +47,9 @@ case "$script:$mode" in
   sample_calibration_jobs:reduce)
     exit "${REDUCE_STATUS}"
     ;;
+  sample_calibration_jobs:cleanup)
+    exit 0
+    ;;
   matlab_parallel_probe:*)
     printf '0 2\n'
     exit 0

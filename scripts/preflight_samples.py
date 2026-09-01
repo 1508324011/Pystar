@@ -22,11 +22,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "--config", required=True, help="Path to experiment_config.yaml"
     )
     parser.add_argument("--sample", help="Preflight one declared sample")
-    parser.add_argument(
-        "--recalibrate",
-        action="store_true",
-        help="Replace reusable sample normalization bounds after validation",
-    )
     return parser
 
 
@@ -35,9 +30,7 @@ def main() -> int:
     args = _build_parser().parse_args()
     try:
         config = load_config(args.config)
-        result = run_sample_preflight(
-            config, sample_id=args.sample, recalibrate=args.recalibrate
-        )
+        result = run_sample_preflight(config, sample_id=args.sample)
     except (FileNotFoundError, KeyError, OSError, TypeError, ValueError) as exc:
         print(f"Sample preflight failed: {exc}", file=sys.stderr)
         return 1
@@ -47,8 +40,7 @@ def main() -> int:
         "SAMPLE_PREFLIGHT "
         f"samples={len(result.samples)} "
         f"tasks={len(result.tasks)} "
-        f"selection={selection} "
-        f"recalibrate={int(args.recalibrate)}"
+        f"selection={selection}"
     )
     return 0
 

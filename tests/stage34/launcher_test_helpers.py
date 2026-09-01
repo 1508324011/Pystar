@@ -102,6 +102,7 @@ def run_launcher(
         text=True,
         check=False,
         env=environment,
+        timeout=60,
     )
 
 
@@ -143,6 +144,7 @@ def run_preparation(
         text=True,
         check=False,
         env=environment,
+        timeout=60,
     )
 
 
@@ -169,7 +171,7 @@ def _fake_environment(
     environment["SUBMISSIONS"] = str(fixture.submissions)
     environment["PREFLIGHT_STATUS"] = str(preflight_status)
     environment["PREFLIGHT_SUMMARY"] = (
-        summary or "SAMPLE_PREFLIGHT samples=2 tasks=3 selection=all recalibrate=0"
+        summary or "SAMPLE_PREFLIGHT samples=2 tasks=3 selection=all"
     )
     environment["PREPARATION_SBATCH_OUTPUT"] = preparation_sbatch_output
     environment["WORKER_SBATCH_OUTPUT"] = worker_sbatch_output

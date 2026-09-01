@@ -5,24 +5,22 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 from pathlib import Path
+import shutil
 import sys
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 if TYPE_CHECKING:
-    from pystar._sample_artifacts import NormalizationBoundsGroupKey
     from pystar._sample_calibration_plan import SampleCalibrationPlan
     from pystar.infrastructure import ExperimentConfig, SampleTask
-
-
-Action = Literal["calibrate", "reuse"]
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="PyStar sample calibration jobs")
     subparsers = parser.add_subparsers(dest="command", required=True)
     _add_plan_parser(subparsers)
+    _add_cleanup_parser(subparsers)
     _add_shard_parser(subparsers)
     _add_reduce_parser(subparsers)
     return parser
@@ -30,7 +28,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", required=True, help="Path to experiment config")
-    parser.add_argument("--run-id", required=True, help="Opaque calibration run id")
+    parser.add_argument(
+        "--invocation-id", required=True, help="Opaque calibration invocation id"
+    )
     parser.add_argument(
         "--positions-per-shard",
         required=True,
@@ -45,10 +45,18 @@ def _add_plan_parser(
     parser = subparsers.add_parser("plan", help="Print strict TSV job plan")
     _add_common_arguments(parser)
     parser.add_argument("--sample", help="Selected sample id")
+
+
+def _add_cleanup_parser(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    parser = subparsers.add_parser(
+        "cleanup", help="Remove a failed sample calibration workspace"
+    )
+    parser.add_argument("--config", required=True, help="Path to experiment config")
+    parser.add_argument("--sample", required=True, help="Sample id to clean up")
     parser.add_argument(
-        "--recalibrate",
-        action="store_true",
-        help="Force sample calibration even when a release marker exists",
+        "--invocation-id", required=True, help="Opaque calibration invocation id"
     )
 
 
@@ -80,11 +88,6 @@ def _add_reduce_parser(
         required=True,
         help="Sample id to reduce",
     )
-    parser.add_argument(
-        "--recalibrate",
-        action="store_true",
-        help="Accepted for controller symmetry; run-id determines publication",
-    )
 
 
 def _positive_int(value: str) -> int:
@@ -97,6 +100,25 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
+def _run_cleanup(args: argparse.Namespace) -> int:
+    if not Path(args.config).is_file():
+        raise FileNotFoundError(args.config)
+    from pystar._io_paths import get_sample_calibration_invocation_dir
+    from pystar.infrastructure import load_config
+
+    config = load_config(args.config)
+    workspace = get_sample_calibration_invocation_dir(
+        Path(config.pipeline.output.directory),
+        args.sample,
+        args.invocation_id,
+    )
+    if workspace.is_symlink():
+        workspace.unlink()
+    elif workspace.exists():
+        shutil.rmtree(workspace)
+    return 0
+
+
 def _run_plan(args: argparse.Namespace) -> int:
     if not Path(args.config).is_file():
         raise FileNotFoundError(args.config)
@@ -104,24 +126,20 @@ def _run_plan(args: argparse.Namespace) -> int:
 
     config = load_config(args.config)
     from pystar._sample_calibration import normalization_spec
-    from pystar.sample_scheduler import preflight_samples, resolve_scheduled_tasks
+    from pystar.sample_scheduler import resolve_scheduled_tasks
 
     normalizer = normalization_spec(config)
     scope = "none" if normalizer is None else normalizer.scope
     tasks = resolve_scheduled_tasks(config, args.sample)
     sample_ids = tuple(dict.fromkeys(task.sample_id for task in tasks))
     if scope in {"none", "position"}:
-        result = preflight_samples(
-            config, sample_id=args.sample, recalibrate=bool(args.recalibrate)
-        )
-        print(f"PLAN\t1\t{scope}\t{len(result.tasks)}\t{len(result.samples)}")
+        print(f"PLAN\t1\t{scope}\t{len(tasks)}\t{len(sample_ids)}")
         return 0
 
     plan_lines = [f"PLAN\t1\tsample\t{len(tasks)}\t{len(sample_ids)}"]
     for sample_id in sample_ids:
         sample_tasks = tuple(task for task in tasks if task.sample_id == sample_id)
         plan = _sample_plan(config, sample_id, sample_tasks, args)
-        action = _sample_action(config, plan, recalibrate=bool(args.recalibrate))
         plan_lines.append(
             "\t".join(
                 (
@@ -129,7 +147,6 @@ def _run_plan(args: argparse.Namespace) -> int:
                     sample_id,
                     str(len(plan.tasks)),
                     str(len(plan.shards)),
-                    action,
                 )
             )
         )
@@ -149,45 +166,8 @@ def _sample_plan(
         config,
         sample_id=sample_id,
         tasks=tasks,
-        run_id=args.run_id,
+        invocation_id=args.invocation_id,
         positions_per_shard=args.positions_per_shard,
-    )
-
-
-def _sample_action(
-    config: ExperimentConfig, plan: SampleCalibrationPlan, *, recalibrate: bool
-) -> Action:
-    from pystar._io_paths import get_sample_calibration_marker_path
-    from pystar._sample_artifacts import SampleArtifactValidationError
-    from pystar._sample_calibration_release import (
-        load_sample_calibration_release_artifacts,
-    )
-
-    if recalibrate:
-        return "calibrate"
-    output_root = Path(config.pipeline.output.directory)
-    marker_path = get_sample_calibration_marker_path(output_root, plan.sample_id)
-    if not marker_path.exists():
-        return "calibrate"
-    try:
-        load_sample_calibration_release_artifacts(
-            output_root, plan.sample_id, _required_groups(plan)
-        )
-    except (SampleArtifactValidationError, OSError, ValueError) as exc:
-        raise ValueError(
-            f"sample {plan.sample_id} has an invalid reusable calibration release: {exc}"
-        ) from exc
-    return "reuse"
-
-
-def _required_groups(
-    plan: SampleCalibrationPlan,
-) -> tuple[NormalizationBoundsGroupKey, ...]:
-    from pystar._sample_artifacts import NormalizationBoundsGroupKey
-
-    return tuple(
-        NormalizationBoundsGroupKey(round_id=round_id, channel_id=channel_id)
-        for round_id, channel_id in plan.required_groups
     )
 
 
@@ -238,6 +218,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parsed_argv = list(sys.argv[1:] if argv is None else argv)
     args = _build_parser().parse_args(parsed_argv)
     try:
+        if args.command == "cleanup":
+            return _run_cleanup(args)
         if args.command == "plan":
             return _run_plan(args)
         if args.command == "shard":

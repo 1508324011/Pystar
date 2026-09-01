@@ -10,6 +10,28 @@ from launcher_test_helpers import (
 )
 
 
+PLAN_NONE = "PLAN\t1\tnone\t3\t2"
+PLAN_SAMPLE_B = "PLAN\t1\tsample\t1\t1\nSAMPLE\tsample_b\t1\t1"
+
+
+def _logged_calls(fixture) -> list[list[str]]:
+    return [
+        split_logged_argv(line)
+        for line in fixture.call_log.read_text(encoding="utf-8").splitlines()
+    ]
+
+
+def _sbatch_lines(fixture) -> list[list[str]]:
+    return [
+        split_logged_argv(line)
+        for line in fixture.sbatch_log.read_text(encoding="utf-8").splitlines()
+    ]
+
+
+def _submission(fixture, index: int) -> str:
+    return (fixture.submissions / f"submission-{index}.sh").read_text(encoding="utf-8")
+
+
 def test_launcher_submits_compute_preparation_without_login_preflight(
     tmp_path: Path,
 ) -> None:
@@ -26,7 +48,7 @@ def test_launcher_submits_compute_preparation_without_login_preflight(
         "--parsable",
         "--kill-on-invalid-dep=yes",
     ]
-    preparation = (fixture.submissions / "submission-1.sh").read_text(encoding="utf-8")
+    preparation = _submission(fixture, 1)
     assert "#SBATCH -J pystar_prepare" in preparation
     assert "#SBATCH --no-requeue" in preparation
     assert "scripts/prepare_pystar_slurm.sh" in preparation
@@ -35,55 +57,66 @@ def test_launcher_submits_compute_preparation_without_login_preflight(
     assert "PREPARATION_JOB_ID=81001" in result.stdout
 
 
-def test_preparation_runs_preflights_then_submits_dependent_worker_array(
+def test_preparation_runs_plan_codebook_then_dependent_worker_array_for_none_scope(
     tmp_path: Path,
 ) -> None:
     fixture = build_launcher_fixture(tmp_path)
-    plan_output = "PLAN\t1\tsample\t1\t1\nSAMPLE\tsample_b\t1\t1\treuse"
-
-    launch_result = run_launcher(
-        fixture,
-        "--sample",
-        "sample_b",
-        "--recalibrate",
-        plan_output=plan_output,
-    )
+    launch_result = run_launcher(fixture, plan_output=PLAN_NONE)
 
     assert launch_result.returncode == 0
-    result = run_preparation(fixture, plan_output=plan_output)
+    result = run_preparation(fixture, plan_output=PLAN_NONE)
 
     assert result.returncode == 0
-    calls = [
-        split_logged_argv(line)
-        for line in fixture.call_log.read_text(encoding="utf-8").splitlines()
-    ]
+    calls = _logged_calls(fixture)
     plan_index = next(
         index
         for index, call in enumerate(calls)
         if any(arg.endswith("sample_calibration_jobs.py") for arg in call)
     )
-    codebook_preflight_index = next(
+    codebook_index = next(
         index
         for index, call in enumerate(calls)
         if any(arg.endswith("preflight_codebook.py") for arg in call)
     )
-    assert "--sample" in calls[plan_index]
-    assert "sample_b" in calls[plan_index]
-    assert "--recalibrate" in calls[plan_index]
-    assert plan_index < codebook_preflight_index
-    submission = (fixture.submissions / "submission-2.sh").read_text(encoding="utf-8")
-    assert "#SBATCH --array=1-1%128" in submission
-    assert "--dependency=afterok:81001" in fixture.sbatch_log.read_text(
-        encoding="utf-8"
+    assert plan_index < codebook_index
+    assert len(_sbatch_lines(fixture)) == 2
+    assert "--dependency=afterok:81001" in _sbatch_lines(fixture)[1]
+    assert "#SBATCH --array=1-3%128" in _submission(fixture, 2)
+    assert '--task_id "$SLURM_ARRAY_TASK_ID"' in _submission(fixture, 2)
+
+
+def test_preparation_schedules_sample_calibration_before_worker_array(
+    tmp_path: Path,
+) -> None:
+    fixture = build_launcher_fixture(tmp_path)
+    launch_result = run_launcher(
+        fixture, "--sample", "sample_b", plan_output=PLAN_SAMPLE_B
     )
-    assert "--kill-on-invalid-dep=yes" in fixture.sbatch_log.read_text(encoding="utf-8")
-    assert "--sample sample_b" in submission
-    assert "--recalibrate" in submission
-    assert '--task_id "$SLURM_ARRAY_TASK_ID"' in submission
-    assert "WORKER_JOB_ID=81002" in result.stdout
+
+    assert launch_result.returncode == 0
+    result = run_preparation(fixture, plan_output=PLAN_SAMPLE_B)
+
+    assert result.returncode == 0
+    calls = _logged_calls(fixture)
+    plan_call = next(call for call in calls if "plan" in call)
+    assert "--sample" in plan_call
+    assert "sample_b" in plan_call
+    argvs = _sbatch_lines(fixture)
+    assert len(argvs) == 5
+    assert "--dependency=afterok:81001" in argvs[1]
+    assert "--dependency=afterok:81002" in argvs[2]
+    assert "--dependency=afterok:81001:81003" in argvs[3]
+    assert "--sample sample_b" in _submission(fixture, 2)
+    assert "--sample sample_b" in _submission(fixture, 3)
+    assert "--sample sample_b" in _submission(fixture, 4)
+    assert "--recalibrate" not in _submission(fixture, 4)
+    assert "#SBATCH -J pystar_calib_clean" in _submission(fixture, 5)
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 5)
+    assert "--sample sample_b" in _submission(fixture, 5)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 5)
 
 
-def test_preparation_stops_before_worker_submission_when_sample_preflight_fails(
+def test_preparation_stops_before_worker_submission_when_sample_plan_fails(
     tmp_path: Path,
 ) -> None:
     fixture = build_launcher_fixture(tmp_path)
@@ -95,6 +128,13 @@ def test_preparation_stops_before_worker_submission_when_sample_preflight_fails(
     assert result.returncode != 0
     assert "preflight_codebook.py" not in fixture.call_log.read_text(encoding="utf-8")
     assert len(fixture.sbatch_log.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_launcher_rejects_removed_recalibrate_flag(tmp_path: Path) -> None:
+    fixture = build_launcher_fixture(tmp_path)
+
+    result = run_launcher(fixture, "--recalibrate", plan_output=PLAN_NONE)
+    assert result.returncode != 0
 
 
 def test_launcher_rejects_unusable_preparation_job_id(tmp_path: Path) -> None:

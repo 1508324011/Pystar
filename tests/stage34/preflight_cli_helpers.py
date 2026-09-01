@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -89,6 +90,42 @@ def write_raw(
             tifffile.imwrite(path, np.asarray(values, dtype=dtype).reshape(1, 2, 2))
 
 
+def sample_shared_path(fixture: CliFixture, sample_id: str) -> Path:
+    return fixture.output_root / "sample_shared" / f"{sample_id}.json"
+
+
+def sample_shared_files(fixture: CliFixture) -> list[Path]:
+    shared_root = fixture.output_root / "sample_shared"
+    if not shared_root.exists():
+        return []
+    return sorted(shared_root.glob("*.json"))
+
+
+def load_sample_shared(fixture: CliFixture, sample_id: str):
+    return json.loads(
+        sample_shared_path(fixture, sample_id).read_text(encoding="utf-8")
+    )
+
+
+def write_existing_sample_shared(fixture: CliFixture, sample_id: str) -> Path:
+    path = sample_shared_path(fixture, sample_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "pystar.sample_shared",
+                "schema_version": 1,
+                "sample_id": sample_id,
+                "positions": [],
+            },
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def run_preflight(fixture: CliFixture, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
@@ -102,4 +139,5 @@ def run_preflight(fixture: CliFixture, *args: str) -> subprocess.CompletedProces
         capture_output=True,
         text=True,
         check=False,
+        timeout=60,
     )

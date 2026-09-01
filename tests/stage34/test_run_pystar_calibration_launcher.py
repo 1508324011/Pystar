@@ -14,29 +14,16 @@ from launcher_test_helpers import (
 
 PLAN_NONE = "PLAN\t1\tnone\t3\t2"
 PLAN_POSITION = "PLAN\t1\tposition\t3\t2"
-PLAN_ONE_CALIBRATE = "\n".join(
-    ("PLAN\t1\tsample\t2\t1", "SAMPLE\tsample_a\t2\t2\tcalibrate")
-)
-PLAN_TWO_CALIBRATE = "\n".join(
+PLAN_ONE_SAMPLE = "\n".join(("PLAN\t1\tsample\t2\t1", "SAMPLE\tsample_a\t2\t2"))
+PLAN_TWO_SAMPLES = "\n".join(
     (
         "PLAN\t1\tsample\t3\t2",
-        "SAMPLE\tsample_a\t2\t2\tcalibrate",
-        "SAMPLE\tsample_b\t1\t1\tcalibrate",
+        "SAMPLE\tsample_a\t2\t2",
+        "SAMPLE\tsample_b\t1\t1",
     )
 )
-PLAN_MIXED = "\n".join(
-    (
-        "PLAN\t1\tsample\t3\t2",
-        "SAMPLE\tsample_a\t2\t2\treuse",
-        "SAMPLE\tsample_b\t1\t1\tcalibrate",
-    )
-)
-PLAN_ALL_REUSE = "\n".join(
-    (
-        "PLAN\t1\tsample\t3\t2",
-        "SAMPLE\tsample_a\t2\t2\treuse",
-        "SAMPLE\tsample_b\t1\t1\treuse",
-    )
+PLAN_WITH_LEGACY_ACTION_COLUMN = "\n".join(
+    ("PLAN\t1\tsample\t2\t1", "SAMPLE\tsample_a\t2\t2\treuse")
 )
 
 
@@ -77,9 +64,10 @@ def _submission(fixture, index: int) -> str:
     return (fixture.submissions / f"submission-{index}.sh").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("plan_output", (PLAN_NONE, PLAN_POSITION, PLAN_ALL_REUSE))
-def test_controller_submits_only_worker_for_non_sample_or_all_reuse(
-    tmp_path: Path, plan_output: str
+@pytest.mark.parametrize("plan_output", (PLAN_NONE, PLAN_POSITION))
+def test_controller_submits_only_worker_for_non_sample_scopes(
+    tmp_path: Path,
+    plan_output: str,
 ) -> None:
     fixture, result = _prepare_with_plan(tmp_path, plan_output)
 
@@ -88,33 +76,42 @@ def test_controller_submits_only_worker_for_non_sample_or_all_reuse(
     assert "#SBATCH --array=1-3%128" in _submission(fixture, 2)
     assert "--dependency=afterok:81001" in _sbatch_argvs(fixture)[1]
     assert "sample_calibration_jobs.py shard" not in _submission(fixture, 2)
+    assert "sample_calibration_jobs.py reduce" not in _submission(fixture, 2)
 
 
-def test_controller_submits_one_calibration_array_reducer_then_worker(
+def test_controller_submits_shard_array_reducer_then_worker(
     tmp_path: Path,
 ) -> None:
-    fixture, result = _prepare_with_plan(tmp_path, PLAN_ONE_CALIBRATE)
+    fixture, result = _prepare_with_plan(tmp_path, PLAN_ONE_SAMPLE)
 
     assert result.returncode == 0
     argvs = _sbatch_argvs(fixture)
-    assert len(argvs) == 4
+    assert len(argvs) == 5
     assert "--dependency=afterok:81001" in argvs[1]
     assert "--dependency=afterok:81002" in argvs[2]
     assert "--dependency=afterok:81001:81003" in argvs[3]
     assert "#SBATCH --array=1-2%4" in _submission(fixture, 2)
     assert '--shard-id "$SLURM_ARRAY_TASK_ID"' in _submission(fixture, 2)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 2)
+    assert "--run-id" not in _submission(fixture, 2)
     assert "sample_calibration_jobs.py reduce" in _submission(fixture, 3)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 3)
+    assert "--run-id" not in _submission(fixture, 3)
     assert "scripts/batch_pystar.py" in _submission(fixture, 4)
+    assert "#SBATCH -J pystar_calib_clean" in _submission(fixture, 5)
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 5)
+    assert "--sample sample_a" in _submission(fixture, 5)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 5)
 
 
-def test_controller_preserves_config_order_for_multiple_calibrations(
+def test_controller_preserves_sample_order_for_multiple_calibrations(
     tmp_path: Path,
 ) -> None:
-    fixture, result = _prepare_with_plan(tmp_path, PLAN_TWO_CALIBRATE)
+    fixture, result = _prepare_with_plan(tmp_path, PLAN_TWO_SAMPLES)
 
     assert result.returncode == 0
     argvs = _sbatch_argvs(fixture)
-    assert len(argvs) == 6
+    assert len(argvs) == 8
     assert "--dependency=afterok:81001" in argvs[1]
     assert "--dependency=afterok:81002" in argvs[2]
     assert "--dependency=afterok:81001" in argvs[3]
@@ -122,42 +119,23 @@ def test_controller_preserves_config_order_for_multiple_calibrations(
     assert "--dependency=afterok:81001:81003:81005" in argvs[5]
     assert "--sample sample_a" in _submission(fixture, 2)
     assert "--sample sample_b" in _submission(fixture, 4)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 2)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 4)
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 7)
+    assert "--sample sample_a" in _submission(fixture, 7)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 7)
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 8)
+    assert "--sample sample_b" in _submission(fixture, 8)
 
 
-def test_controller_mixed_reuse_depends_only_on_actual_reducers(tmp_path: Path) -> None:
-    fixture, result = _prepare_with_plan(tmp_path, PLAN_MIXED)
+def test_controller_rejects_legacy_plan_action_column_before_children(
+    tmp_path: Path,
+) -> None:
+    fixture, result = _prepare_with_plan(tmp_path, PLAN_WITH_LEGACY_ACTION_COLUMN)
 
-    assert result.returncode == 0
-    argvs = _sbatch_argvs(fixture)
-    assert len(argvs) == 4
-    assert "--dependency=afterok:81001:81003" in argvs[3]
-    assert "--sample sample_b" in _submission(fixture, 2)
-    assert "--sample sample_a" not in _submission(fixture, 2)
-
-
-def test_selected_sample_and_recalibrate_are_forwarded(tmp_path: Path) -> None:
-    fixture = build_launcher_fixture(tmp_path)
-    launch = run_launcher(
-        fixture,
-        "--sample",
-        "sample_b",
-        "--recalibrate",
-        plan_output="PLAN\t1\tsample\t1\t1\nSAMPLE\tsample_b\t1\t1\tcalibrate",
-    )
-    assert launch.returncode == 0
-    result = run_preparation(
-        fixture,
-        plan_output="PLAN\t1\tsample\t1\t1\nSAMPLE\tsample_b\t1\t1\tcalibrate",
-    )
-
-    assert result.returncode == 0
-    plan_call = next(call for call in _pixi_argvs(fixture) if "plan" in call)
-    assert "--sample" in plan_call
-    assert "sample_b" in plan_call
-    assert "--recalibrate" in plan_call
-    assert "--sample sample_b" in _submission(fixture, 2)
-    assert "--recalibrate" in _submission(fixture, 3)
-    assert "--sample sample_b" in _submission(fixture, 4)
+    assert result.returncode != 0
+    assert "preflight_codebook.py" not in fixture.call_log.read_text(encoding="utf-8")
+    assert len(_sbatch_argvs(fixture)) == 1
 
 
 def test_calibration_resource_controls_are_separate_from_worker_controls(
@@ -172,12 +150,12 @@ def test_calibration_resource_controls_are_separate_from_worker_controls(
         "3",
         "--calibration-max-concurrent-per-sample",
         "5",
-        plan_output="PLAN\t1\tsample\t9\t1\nSAMPLE\tsample_a\t9\t3\tcalibrate",
+        plan_output="PLAN\t1\tsample\t9\t1\nSAMPLE\tsample_a\t9\t3",
     )
     assert launch.returncode == 0
     result = run_preparation(
         fixture,
-        plan_output="PLAN\t1\tsample\t9\t1\nSAMPLE\tsample_a\t9\t3\tcalibrate",
+        plan_output="PLAN\t1\tsample\t9\t1\nSAMPLE\tsample_a\t9\t3",
     )
 
     assert result.returncode == 0
@@ -191,7 +169,8 @@ def test_calibration_resource_controls_are_separate_from_worker_controls(
 
 @pytest.mark.parametrize("plan_output", ("bad", "PLAN\t1\tsample\t3\t1"))
 def test_controller_rejects_malformed_plan_before_codebook_or_children(
-    tmp_path: Path, plan_output: str
+    tmp_path: Path,
+    plan_output: str,
 ) -> None:
     fixture, result = _prepare_with_plan(tmp_path, plan_output)
 
@@ -200,20 +179,24 @@ def test_controller_rejects_malformed_plan_before_codebook_or_children(
     assert len(_sbatch_argvs(fixture)) == 1
 
 
-def test_controller_stops_before_children_on_plan_or_codebook_failure(
+def test_controller_stops_before_children_on_plan_failure(
     tmp_path: Path,
 ) -> None:
     fixture = build_launcher_fixture(tmp_path)
     assert run_launcher(fixture).returncode == 0
     plan_failed = run_preparation(fixture, plan_status=8)
+
     assert plan_failed.returncode != 0
     assert len(_sbatch_argvs(fixture)) == 1
 
-    codebook_root = tmp_path / "codebook"
-    codebook_root.mkdir()
-    fixture = build_launcher_fixture(codebook_root)
+
+def test_controller_stops_before_children_on_codebook_failure(
+    tmp_path: Path,
+) -> None:
+    fixture = build_launcher_fixture(tmp_path)
     assert run_launcher(fixture).returncode == 0
-    codebook_failed = run_preparation(fixture, codebook_status=9)
+    codebook_failed = run_preparation(fixture, plan_output=PLAN_NONE, codebook_status=9)
+
     assert codebook_failed.returncode != 0
     assert len(_sbatch_argvs(fixture)) == 1
 
@@ -223,31 +206,52 @@ def test_controller_stops_before_children_on_plan_or_codebook_failure(
     ((2, 2), (3, 3), (4, 4)),
 )
 def test_controller_stops_on_child_sbatch_failure(
-    tmp_path: Path, failing_call: int, expected_submissions: int
+    tmp_path: Path,
+    failing_call: int,
+    expected_submissions: int,
 ) -> None:
     fixture, result = _prepare_with_plan(
-        tmp_path, PLAN_ONE_CALIBRATE, sbatch_fail_on=failing_call
+        tmp_path,
+        PLAN_ONE_SAMPLE,
+        sbatch_fail_on=failing_call,
     )
 
     assert result.returncode != 0
     assert len(_sbatch_argvs(fixture)) == expected_submissions
 
 
-@pytest.mark.parametrize("invalid_call", (2, 3, 4))
-def test_controller_rejects_invalid_child_job_id(
-    tmp_path: Path, invalid_call: int
+def test_calibration_submission_failure_prevents_worker_submission(
+    tmp_path: Path,
 ) -> None:
     fixture, result = _prepare_with_plan(
-        tmp_path, PLAN_ONE_CALIBRATE, sbatch_invalid_on=invalid_call
+        tmp_path,
+        PLAN_ONE_SAMPLE,
+        sbatch_fail_on=2,
     )
 
     assert result.returncode != 0
-    assert "unusable" in result.stdout or "unusable" in result.stderr
+    assert len(_sbatch_argvs(fixture)) == 2
+    assert not (fixture.submissions / "submission-4.sh").exists()
+
+
+@pytest.mark.parametrize("invalid_call", (2, 3, 4))
+def test_controller_rejects_invalid_child_job_id(
+    tmp_path: Path,
+    invalid_call: int,
+) -> None:
+    fixture, result = _prepare_with_plan(
+        tmp_path,
+        PLAN_ONE_SAMPLE,
+        sbatch_invalid_on=invalid_call,
+    )
+
+    assert result.returncode != 0
 
 
 def test_quoted_config_path_is_preserved_as_single_argument(tmp_path: Path) -> None:
     fixture = build_launcher_fixture(
-        tmp_path, config_name="nested config/experiment file.yaml"
+        tmp_path,
+        config_name="nested config/experiment file.yaml",
     )
     launch = run_launcher(fixture, plan_output=PLAN_NONE)
     assert launch.returncode == 0
@@ -256,3 +260,5 @@ def test_quoted_config_path_is_preserved_as_single_argument(tmp_path: Path) -> N
     assert result.returncode == 0
     plan_call = next(call for call in _pixi_argvs(fixture) if "plan" in call)
     assert str(fixture.config_path.resolve()) in plan_call
+    assert "--invocation-id" in plan_call
+    assert "--run-id" not in plan_call

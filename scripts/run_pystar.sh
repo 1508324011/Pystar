@@ -2,7 +2,7 @@
 
 # =================================================================
 # 提交计算节点 preparation/controller job，再由它提交动态 worker array
-# 用法: bash run_pystar.sh [config_path] [--sample sample_id] [--recalibrate]
+# 用法: bash run_pystar.sh [config_path] [--sample sample_id]
 #
 # 注意：这是 SLURM 集群提交模板，不是通用本地运行脚本。
 # 使用前请按你的集群修改 partition、qos、time、Batch_FOV、
@@ -16,7 +16,6 @@ set -euo pipefail
 
 CONFIG_FILE="config/experiment_config.yaml"
 SAMPLE_ID=""
-RECALIBRATE=0
 CONFIG_EXPLICIT=0
 CALIBRATION_CPUS_PER_TASK=1
 CALIBRATION_POSITIONS_PER_SHARD=1
@@ -36,7 +35,7 @@ require_positive_integer() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --help|-h)
-            echo "Usage: bash scripts/run_pystar.sh [config_path] [--sample sample_id] [--recalibrate]"
+            echo "Usage: bash scripts/run_pystar.sh [config_path] [--sample sample_id]"
             exit 0
             ;;
         --sample)
@@ -46,10 +45,6 @@ while [[ $# -gt 0 ]]; do
             fi
             SAMPLE_ID="$2"
             shift 2
-            ;;
-        --recalibrate)
-            RECALIBRATE=1
-            shift
             ;;
         --calibration-cpus-per-task|--calibration-positions-per-shard|--calibration-max-concurrent-per-sample)
             if [[ $# -lt 2 ]]; then
@@ -148,9 +143,6 @@ PREPARATION_ARGS=(
 )
 if [ -n "$SAMPLE_ID" ]; then
     PREPARATION_ARGS+=(--sample "$SAMPLE_ID")
-fi
-if [ "$RECALIBRATE" -eq "1" ]; then
-    PREPARATION_ARGS+=(--recalibrate)
 fi
 printf -v PREPARATION_COMMAND '%q ' bash scripts/prepare_pystar_slurm.sh "${PREPARATION_ARGS[@]}"
 

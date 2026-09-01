@@ -4,7 +4,6 @@ set -euo pipefail
 
 CONFIG_FILE=""
 SAMPLE_ID=""
-RECALIBRATE=0
 CPUS_PER_FOV=""
 MATLAB_LOCAL_WORKERS=""
 Batch_FOV=""
@@ -49,10 +48,6 @@ while [[ $# -gt 0 ]]; do
             fi
             SAMPLE_ID="$2"
             shift 2
-            ;;
-        --recalibrate)
-            RECALIBRATE=1
-            shift
             ;;
         *)
             echo "Error: Unknown option: $1"
@@ -130,21 +125,17 @@ if [ "$CONFIG_MATLAB_PARALLEL_ENABLED" -eq "1" ] && [ "$CONFIG_MATLAB_LOCAL_WORK
     exit 1
 fi
 
-RUN_ID="slurm-${SLURM_JOB_ID}"
+INVOCATION_ID="slurm-${SLURM_JOB_ID}"
 PLAN_ARGS=(
     plan
     --config "$CONFIG_FILE"
-    --run-id "$RUN_ID"
+    --invocation-id "$INVOCATION_ID"
     --positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD"
 )
 WORKER_EXTRA_ARGS=()
 if [ -n "$SAMPLE_ID" ]; then
     PLAN_ARGS+=(--sample "$SAMPLE_ID")
     WORKER_EXTRA_ARGS+=(--sample "$SAMPLE_ID")
-fi
-if [ "$RECALIBRATE" -eq "1" ]; then
-    PLAN_ARGS+=(--recalibrate)
-    WORKER_EXTRA_ARGS+=(--recalibrate)
 fi
 
 if ! PLAN_OUTPUT=$("${PIXIRUN[@]}" python scripts/sample_calibration_jobs.py "${PLAN_ARGS[@]}"); then
@@ -159,7 +150,6 @@ PLAN_RECORDS=0
 SAMPLE_IDS=()
 SAMPLE_TASK_COUNTS=()
 SAMPLE_SHARD_COUNTS=()
-SAMPLE_ACTIONS=()
 while IFS=$'\t' read -r record field1 field2 field3 field4 extra; do
     if [ -z "$record" ]; then
         echo "Error: sample calibration planner emitted an empty TSV line."
@@ -177,14 +167,13 @@ while IFS=$'\t' read -r record field1 field2 field3 field4 extra; do
             PLAN_SAMPLE_COUNT="$field4"
             ;;
         SAMPLE)
-            if [[ "$PLAN_RECORDS" -ne 1 || "$PLAN_SCOPE" != "sample" || -n "$extra" || -z "$field1" || ! "$field2" =~ ^[1-9][0-9]*$ || ! "$field3" =~ ^[1-9][0-9]*$ || ! "$field4" =~ ^(calibrate|reuse)$ ]]; then
+            if [[ "$PLAN_RECORDS" -ne 1 || "$PLAN_SCOPE" != "sample" || -n "$extra" || -n "$field4" || -z "$field1" || ! "$field2" =~ ^[1-9][0-9]*$ || ! "$field3" =~ ^[1-9][0-9]*$ ]]; then
                 echo "Error: malformed sample calibration SAMPLE line."
                 exit 1
             fi
             SAMPLE_IDS+=("$field1")
             SAMPLE_TASK_COUNTS+=("$field2")
             SAMPLE_SHARD_COUNTS+=("$field3")
-            SAMPLE_ACTIONS+=("$field4")
             ;;
         *)
             echo "Error: unknown sample calibration planner record: $record"
@@ -213,13 +202,11 @@ echo "Preflighting shared codebook debug CSV..."
 "${PIXIRUN[@]}" python scripts/preflight_codebook.py --config "$CONFIG_FILE"
 
 REDUCER_JOB_IDS=()
+CALIBRATION_JOB_IDS=()
 for index in "${!SAMPLE_IDS[@]}"; do
-    if [ "${SAMPLE_ACTIONS[$index]}" != "calibrate" ]; then
-        continue
-    fi
     sample_id="${SAMPLE_IDS[$index]}"
     shard_count="${SAMPLE_SHARD_COUNTS[$index]}"
-    shard_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py shard$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --run-id "$RUN_ID" --positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD") --shard-id \"\$SLURM_ARRAY_TASK_ID\""
+    shard_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py shard$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID" --positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD") --shard-id \"\$SLURM_ARRAY_TASK_ID\""
     if ! calibration_job_id=$(submit_job "sample calibration array" --dependency="afterok:${SLURM_JOB_ID}" << EOF
 #!/bin/bash
 #SBATCH -J pystar_calibrate
@@ -245,11 +232,7 @@ EOF
         exit 1
     fi
     echo "CALIBRATION_JOB_ID[$sample_id]=$calibration_job_id"
-    reduce_extra_args=()
-    if [ "$RECALIBRATE" -eq "1" ]; then
-        reduce_extra_args+=(--recalibrate)
-    fi
-    reduce_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py reduce$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --run-id "$RUN_ID" --positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD" "${reduce_extra_args[@]}")"
+    reduce_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py reduce$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID" --positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD")"
     if ! reducer_job_id=$(submit_job "sample calibration reducer" --dependency="afterok:${calibration_job_id}" << EOF
 #!/bin/bash
 #SBATCH -J pystar_calib_reduce
@@ -275,6 +258,7 @@ EOF
     fi
     echo "REDUCER_JOB_ID[$sample_id]=$reducer_job_id"
     REDUCER_JOB_IDS+=("$reducer_job_id")
+    CALIBRATION_JOB_IDS+=("$calibration_job_id")
 done
 
 WORKER_DEPENDENCY="afterok:${SLURM_JOB_ID}"
@@ -311,3 +295,32 @@ EOF
     exit 1
 fi
 echo "WORKER_JOB_ID=$WORKER_JOB_ID"
+
+if [ "$PLAN_SCOPE" = "sample" ]; then
+    for index in "${!SAMPLE_IDS[@]}"; do
+        sample_id="${SAMPLE_IDS[$index]}"
+        calibration_job_id="${CALIBRATION_JOB_IDS[$index]}"
+        cleanup_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py cleanup$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID")"
+        if ! cleanup_job_id=$(submit_job "sample calibration cleanup" --dependency="afternotok:${calibration_job_id}" << EOF
+#!/bin/bash
+#SBATCH -J pystar_calib_clean
+#SBATCH -o logs/pystar/%x.%j.out
+#SBATCH -e logs/pystar/%x.%j.err
+#SBATCH -p C64M512G
+#SBATCH --qos=normal
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=1
+#SBATCH --time=01:00:00
+#SBATCH --no-requeue
+#SBATCH --export=ALL
+
+cd $(printf '%q' "$REPO_ROOT")
+${cleanup_command}
+EOF
+); then
+            exit 1
+        fi
+        echo "CLEANUP_JOB_ID[$sample_id]=$cleanup_job_id"
+    done
+fi

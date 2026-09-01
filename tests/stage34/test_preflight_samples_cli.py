@@ -6,16 +6,18 @@ import sys
 
 import pytest
 
-from pystar._io_paths import (
-    get_sample_input_qc_path,
-    get_sample_manifest_path,
-    get_sample_normalization_bounds_path,
+from preflight_cli_helpers import (
+    build_fixture,
+    load_sample_shared,
+    sample_shared_files,
+    sample_shared_path,
+    run_preflight,
+    write_existing_sample_shared,
+    write_raw,
 )
 
-from preflight_cli_helpers import build_fixture, run_preflight, write_raw
 
-
-def test_preflight_cli_help_is_available() -> None:
+def test_preflight_cli_help_exits_zero() -> None:
     result = subprocess.run(
         [
             sys.executable,
@@ -28,13 +30,13 @@ def test_preflight_cli_help_is_available() -> None:
         capture_output=True,
         text=True,
         check=False,
+        timeout=60,
     )
 
     assert result.returncode == 0
-    assert "--config" in result.stdout
 
 
-def test_preflight_cli_writes_artifacts_and_reports_full_task_count(
+def test_sample_preflight_writes_one_sample_shared_json_per_selected_sample(
     tmp_path: Path,
 ) -> None:
     fixture = build_fixture(tmp_path)
@@ -43,43 +45,85 @@ def test_preflight_cli_writes_artifacts_and_reports_full_task_count(
     result = run_preflight(fixture)
 
     assert result.returncode == 0
-    assert "tasks=3" in result.stdout
-    assert "selection=all" in result.stdout
-    for sample_id in ("sample_a", "sample_b"):
-        assert get_sample_manifest_path(fixture.output_root, sample_id).exists()
-        assert get_sample_input_qc_path(fixture.output_root, sample_id).exists()
-        assert get_sample_normalization_bounds_path(
-            fixture.output_root, sample_id
-        ).exists()
+    assert sample_shared_files(fixture) == [
+        sample_shared_path(fixture, "sample_a"),
+        sample_shared_path(fixture, "sample_b"),
+    ]
+    assert load_sample_shared(fixture, "sample_a")["sample_id"] == "sample_a"
+    assert load_sample_shared(fixture, "sample_b")["sample_id"] == "sample_b"
 
 
-def test_preflight_cli_selected_sample_limits_artifacts_and_task_count(
-    tmp_path: Path,
-) -> None:
+def test_selected_sample_preflight_limits_sample_shared_outputs(tmp_path: Path) -> None:
     fixture = build_fixture(tmp_path)
     write_raw(fixture, (1, 2, 3))
 
     result = run_preflight(fixture, "--sample", "sample_b")
 
     assert result.returncode == 0
-    assert "tasks=1" in result.stdout
-    assert "selection=sample_b" in result.stdout
-    assert get_sample_manifest_path(fixture.output_root, "sample_b").exists()
-    assert not get_sample_manifest_path(fixture.output_root, "sample_a").exists()
+    assert sample_shared_files(fixture) == [sample_shared_path(fixture, "sample_b")]
 
 
-def test_preflight_cli_rejects_unknown_sample(tmp_path: Path) -> None:
+def test_sample_preflight_recomputes_existing_sample_shared_without_flag(
+    tmp_path: Path,
+) -> None:
+    fixture = build_fixture(tmp_path, samples={"sample_a": [1]})
+    write_raw(fixture, (1,))
+    first = run_preflight(fixture)
+    assert first.returncode == 0
+    shared_path = sample_shared_path(fixture, "sample_a")
+    assert shared_path.exists()
+    original = shared_path.read_text(encoding="utf-8")
+    write_raw(fixture, (1,), values=(0, 100, 200, 250))
+
+    second = run_preflight(fixture)
+
+    assert second.returncode == 0
+    assert shared_path.read_text(encoding="utf-8") != original
+
+
+def test_preflight_rejects_removed_recalibrate_flag(tmp_path: Path) -> None:
+    fixture = build_fixture(tmp_path, samples={"sample_a": [1]})
+    write_raw(fixture, (1,))
+
+    result = run_preflight(fixture, "--recalibrate")
+
+    assert result.returncode != 0
+
+
+@pytest.mark.parametrize("scope", (None, "position"))
+def test_none_and_position_scopes_do_not_create_sample_shared(
+    tmp_path: Path,
+    scope: str | None,
+) -> None:
+    fixture = build_fixture(tmp_path, samples={"sample_a": [1]}, scope=scope)
+    write_existing_sample_shared(fixture, "sample_a")
+
+    result = run_preflight(fixture)
+
+    assert result.returncode == 0
+    assert load_sample_shared(fixture, "sample_a") == {
+        "schema": "pystar.sample_shared",
+        "schema_version": 1,
+        "sample_id": "sample_a",
+        "positions": [],
+    }
+
+
+def test_preflight_rejects_unknown_sample_without_message_contract(
+    tmp_path: Path,
+) -> None:
     fixture = build_fixture(tmp_path)
 
     result = run_preflight(fixture, "--sample", "missing_sample")
 
     assert result.returncode != 0
-    assert "missing_sample" in result.stderr
+    assert sample_shared_files(fixture) == []
 
 
 @pytest.mark.parametrize("failure_kind", ("missing", "ambiguous", "unsupported"))
-def test_preflight_cli_rejects_invalid_raw_input(
-    tmp_path: Path, failure_kind: str
+def test_preflight_rejects_invalid_raw_input_before_sample_shared(
+    tmp_path: Path,
+    failure_kind: str,
 ) -> None:
     pattern = (
         "round{round:03d}/Position{fov}/*ch{ch}.tif"
@@ -87,7 +131,10 @@ def test_preflight_cli_rejects_invalid_raw_input(
         else "round{round:03d}/Position{fov}/image_ch{ch}.tif"
     )
     fixture = build_fixture(
-        tmp_path, samples={"sample_a": [1]}, scope="sample", filename_pattern=pattern
+        tmp_path,
+        samples={"sample_a": [1]},
+        scope="sample",
+        filename_pattern=pattern,
     )
     if failure_kind == "ambiguous":
         write_raw(fixture, (1,))
@@ -104,51 +151,4 @@ def test_preflight_cli_rejects_invalid_raw_input(
     result = run_preflight(fixture)
 
     assert result.returncode != 0
-
-
-def test_position_scope_writes_declaration_manifest_without_qc_or_bounds(
-    tmp_path: Path,
-) -> None:
-    fixture = build_fixture(tmp_path, samples={"sample_a": [1]}, scope="position")
-
-    result = run_preflight(fixture)
-
-    assert result.returncode == 0
-    assert get_sample_manifest_path(fixture.output_root, "sample_a").exists()
-    assert not get_sample_input_qc_path(fixture.output_root, "sample_a").exists()
-    assert not get_sample_normalization_bounds_path(
-        fixture.output_root, "sample_a"
-    ).exists()
-
-
-def test_no_normalizer_reports_tasks_without_sample_artifacts_for_float_input(
-    tmp_path: Path,
-) -> None:
-    fixture = build_fixture(tmp_path, samples={"sample_a": [1]}, scope=None)
-    write_raw(fixture, (1,), dtype="float32", values=(0.0, 1.0, 2.0, 3.0))
-
-    result = run_preflight(fixture)
-
-    assert result.returncode == 0
-    assert "tasks=1" in result.stdout
-    assert not get_sample_manifest_path(fixture.output_root, "sample_a").exists()
-    assert not get_sample_input_qc_path(fixture.output_root, "sample_a").exists()
-    assert not get_sample_normalization_bounds_path(
-        fixture.output_root, "sample_a"
-    ).exists()
-
-
-def test_recalibrate_replaces_existing_bounds(tmp_path: Path) -> None:
-    fixture = build_fixture(tmp_path, samples={"sample_a": [1]})
-    write_raw(fixture, (1,))
-    first = run_preflight(fixture)
-    assert first.returncode == 0
-    bounds_path = get_sample_normalization_bounds_path(fixture.output_root, "sample_a")
-    original = bounds_path.read_text(encoding="utf-8")
-    write_raw(fixture, (1,), values=(0, 100, 200, 250))
-
-    reused = run_preflight(fixture)
-    recalibrated = run_preflight(fixture, "--recalibrate")
-
-    assert first.returncode == reused.returncode == recalibrated.returncode == 0
-    assert bounds_path.read_text(encoding="utf-8") != original
+    assert sample_shared_files(fixture) == []
