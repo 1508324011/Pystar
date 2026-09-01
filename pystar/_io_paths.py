@@ -13,7 +13,6 @@ import re
 
 _SAMPLE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
-_INVOCATION_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,14 +33,6 @@ def _validated_run_id(run_id: str) -> str:
     if _RUN_ID_PATTERN.fullmatch(run_id) is None:
         raise ValueError("run_id must match sample calibration path safety rules")
     return run_id
-
-
-def _validated_invocation_id(invocation_id: str) -> str:
-    if _INVOCATION_ID_PATTERN.fullmatch(invocation_id) is None:
-        raise ValueError(
-            "invocation_id must match sample calibration path safety rules"
-        )
-    return invocation_id
 
 
 def _sample_artifact_path(
@@ -114,10 +105,6 @@ def get_sample_input_qc_path(output_root: Path, sample_id: str) -> Path:
     return _sample_artifact_path(output_root, sample_id, "input_qc.tsv")
 
 
-def get_sample_shared_path(output_root: Path, sample_id: str) -> Path:
-    return output_root / "sample_shared" / f"{_validated_sample_id(sample_id)}.json"
-
-
 def get_sample_calibration_run_dir(
     output_root: Path, sample_id: str, run_id: str
 ) -> Path:
@@ -129,25 +116,15 @@ def get_sample_calibration_run_dir(
     )
 
 
-def get_sample_calibration_invocation_dir(
-    output_root: Path, sample_id: str, invocation_id: str
-) -> Path:
-    return (
-        output_root
-        / "sample_calibration_work"
-        / _validated_invocation_id(invocation_id)
-        / f"sample_{_validated_sample_id(sample_id)}"
-    )
-
-
 def get_sample_calibration_partial_path(
-    output_root: Path, sample_id: str, invocation_id: str, shard_id: int
+    output_root: Path, sample_id: str, run_id: str, shard_id: int
 ) -> Path:
     if shard_id <= 0:
         raise ValueError("shard_id must be positive")
     return (
-        get_sample_calibration_invocation_dir(output_root, sample_id, invocation_id)
-        / f"shard_{shard_id:04d}.npz"
+        get_sample_calibration_run_dir(output_root, sample_id, run_id)
+        / "partials"
+        / f"shard_{shard_id:04d}_partial.json"
     )
 
 
