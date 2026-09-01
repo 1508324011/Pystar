@@ -62,10 +62,10 @@ def test_position_scope_normalizer_runs_before_legacy_float_conversion(
     )
 
 
-def test_sample_scope_normalizer_uses_preflight_bounds_and_manifest_path(
+def test_sample_scope_normalizer_uses_shared_bounds_and_pinned_path(
     tmp_path: Path,
 ) -> None:
-    # Given: scheduler preflight artifacts with uint16 sample bounds.
+    # Given: scheduler preparation publishes shared uint16 sample bounds.
     cfg = config(
         tmp_path,
         sequence=[normalizer("sample")],
@@ -78,8 +78,8 @@ def test_sample_scope_normalizer_uses_preflight_bounds_and_manifest_path(
         np.array([[[100, 100], [1600, 1600]]], dtype=np.uint16),
         position_id=2,
     )
-    preflight = preflight_sample(cfg, "sample_a", recalibrate=True)
-    context = sample_context(preflight, position_id=1)
+    _ = preflight_sample(cfg, "sample_a")
+    context = sample_context(cfg)
 
     # When: the DataSanitizer runs with the selected sample context.
     sanitizer = DataSanitizer(cfg, preprocessing_context=context)
@@ -96,15 +96,15 @@ def test_sample_scope_normalizer_uses_preflight_bounds_and_manifest_path(
     )
 
 
-def test_manifest_path_remains_authoritative_after_glob_becomes_ambiguous(
+def test_sample_shared_path_remains_authoritative_after_glob_becomes_ambiguous(
     tmp_path: Path,
 ) -> None:
-    # Given: preflight captured one exact raw path before another glob match appears.
+    # Given: preparation captured one exact raw path before another glob match appears.
     raw = np.array([[[10, 20], [30, 40]]], dtype=np.uint8)
     cfg = config(tmp_path, sequence=[normalizer("sample")])
     write_raw(cfg, raw, stem="selected")
-    preflight = preflight_sample(cfg, "sample_a", recalibrate=True)
-    context = sample_context(preflight, position_id=1)
+    _ = preflight_sample(cfg, "sample_a")
+    context = sample_context(cfg)
     write_raw(
         cfg,
         np.array([[[40, 30], [20, 10]]], dtype=np.uint8),

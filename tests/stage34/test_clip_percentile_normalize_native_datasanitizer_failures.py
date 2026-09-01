@@ -16,8 +16,8 @@ from clip_normalize_datasanitizer_helpers import (
 )
 
 
-def test_missing_exact_manifest_path_fails_before_clean_output(tmp_path: Path) -> None:
-    # Given: a position-scope context with no manifest path for the work item.
+def test_missing_exact_shared_path_fails_before_clean_output(tmp_path: Path) -> None:
+    # Given: a context with no exact raw path for the work item.
     cfg = config(tmp_path, sequence=[normalizer("position")])
     context = preprocessing_module.SamplePreprocessingContext(
         sample_id="sample_a",

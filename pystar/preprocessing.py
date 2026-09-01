@@ -15,7 +15,6 @@ from functools import lru_cache
 import cv2
 from skimage import exposure, morphology
 from skimage.transform import resize
-from skimage.util import img_as_ubyte
 from typing import Any, Callable, Mapping, Optional, Sequence, cast
 from numpy.typing import NDArray
 from .infrastructure import ExperimentConfig, PreprocessingStep
@@ -23,10 +22,8 @@ from ._normalization import (
     IntegerNormalizationError,
     clip_percentile_normalize,
     integer_histogram_percentile_bounds,
+    normalized_float_to_uint8,
 )
-from ._sample_artifacts import NormalizationBounds
-from ._sample_calibration import SampleManifest
-from ._sample_preflight import SamplePreflightResult
 from .io import ImageLoader
 from .io import get_fov_output_structure
 from .matlab_preprocessing import (
@@ -55,13 +52,13 @@ class NativeVolumeKey:
     channel_id: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SampleRawPathBinding:
     key: NativeVolumeKey
     path: Path
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SampleNormalizationBoundBinding:
     key: NativeVolumeKey
     dtype: str
@@ -69,7 +66,7 @@ class SampleNormalizationBoundBinding:
     upper: float
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SamplePreprocessingContext:
     sample_id: str
     position_id: int
@@ -89,82 +86,11 @@ class SamplePreprocessingContext:
             )
         _reject_duplicate_context_keys(
             tuple(binding.key for binding in self.raw_paths),
-            label="manifest raw path",
+            label="sample shared raw path",
         )
         _reject_duplicate_context_keys(
             tuple(binding.key for binding in self.sample_bounds),
             label="sample normalization bound",
-        )
-
-    @classmethod
-    def from_sample_preflight(
-        cls,
-        preflight: SamplePreflightResult,
-        *,
-        position_id: int,
-    ) -> "SamplePreprocessingContext":
-        return cls.from_sample_artifacts(
-            sample_id=preflight.sample_id,
-            position_id=position_id,
-            manifest=preflight.manifest,
-            bounds=preflight.bounds,
-        )
-
-    @classmethod
-    def from_sample_artifacts(
-        cls,
-        *,
-        sample_id: str,
-        position_id: int,
-        manifest: SampleManifest,
-        bounds: Optional[NormalizationBounds] = None,
-    ) -> "SamplePreprocessingContext":
-        if manifest.sample_id != sample_id:
-            raise IntegerNormalizationError(
-                f"manifest sample_id {manifest.sample_id!r} does not match selected sample {sample_id!r}"
-            )
-        raw_paths: list[SampleRawPathBinding] = []
-        for volume in manifest.volumes:
-            if volume.position_id != position_id:
-                continue
-            if volume.sample_id != sample_id:
-                raise IntegerNormalizationError(
-                    f"manifest volume sample_id {volume.sample_id!r} does not match selected sample {sample_id!r}"
-                )
-            if volume.source_path is None:
-                raise IntegerNormalizationError(
-                    "manifest raw path is unresolved for "
-                    f"sample {sample_id!r} position {position_id} "
-                    f"round {int(volume.round_id)} channel {int(volume.channel_id)}"
-                )
-            raw_paths.append(
-                SampleRawPathBinding(
-                    key=NativeVolumeKey(
-                        round_id=int(volume.round_id),
-                        channel_id=int(volume.channel_id),
-                    ),
-                    path=Path(volume.source_path),
-                )
-            )
-        sample_bounds: list[SampleNormalizationBoundBinding] = []
-        if bounds is not None:
-            for group in bounds.groups:
-                sample_bounds.append(
-                    SampleNormalizationBoundBinding(
-                        key=NativeVolumeKey(
-                            round_id=int(group.key.round_id),
-                            channel_id=int(group.key.channel_id),
-                        ),
-                        dtype=str(group.dtype),
-                        lower=float(group.lower),
-                        upper=float(group.upper),
-                    )
-                )
-        return cls(
-            sample_id=sample_id,
-            position_id=position_id,
-            raw_paths=tuple(raw_paths),
-            sample_bounds=tuple(sample_bounds),
         )
 
     def raw_path_for(self, key: NativeVolumeKey) -> Path:
@@ -172,7 +98,7 @@ class SamplePreprocessingContext:
             if binding.key == key:
                 return binding.path
         raise IntegerNormalizationError(
-            "manifest raw path is missing for "
+            "sample shared raw path is missing for "
             f"sample {self.sample_id!r} position {self.position_id} "
             f"round {key.round_id} channel {key.channel_id}"
         )
@@ -1590,7 +1516,7 @@ class DataSanitizer:
         )
 
         clip_convert_started = time.perf_counter()
-        final_u8 = img_as_ubyte(np.clip(final_vol, 0, 1))
+        final_u8 = normalized_float_to_uint8(final_vol)
         clip_convert_ms = _elapsed_ms_since(clip_convert_started)
 
         write_started = time.perf_counter()
