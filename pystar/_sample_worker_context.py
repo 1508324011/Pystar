@@ -1,31 +1,53 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
-from ._io_paths import (
-    get_sample_manifest_path,
-)
+from ._io_paths import get_sample_shared_path
 from ._sample_artifacts import (
-    NormalizationBoundsGroupKey,
-    SampleArtifactValidationError,
+    SampleSharedArtifact,
+    SampleSharedArtifactValidationError,
+    SampleSharedExpectation,
+    SampleSharedGroupKey,
+    SampleSharedPosition,
+    load_sample_shared_artifact,
 )
 from ._sample_calibration import (
     NormalizationConfigurationError,
-    SampleManifest,
-    SampleManifestVolume,
     normalization_spec,
     sequencing_volumes,
 )
-from ._sample_calibration_release import load_sample_calibration_release_artifacts
 from .infrastructure import ExperimentConfig, SampleTask
-from .io import ImageLoader
-from .preprocessing import NativeVolumeKey, SamplePreprocessingContext
+from .preprocessing import (
+    NativeVolumeKey,
+    SampleNormalizationBoundBinding,
+    SamplePreprocessingContext,
+    SampleRawPathBinding,
+)
 from .sample_scheduler import (
     SamplePreflightError,
-    load_sample_manifest,
     resolve_scheduled_tasks,
-    validate_sample_manifest_complete,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class SampleWorkerInput:
+    task: SampleTask
+    total_tasks: int
+    preprocessing_context: SamplePreprocessingContext | None
+
+
+def resolve_sample_worker_input(
+    cfg: ExperimentConfig,
+    task_id: int,
+    sample_id: str | None,
+) -> SampleWorkerInput:
+    task, total_tasks = _resolve_worker_task(cfg, task_id, sample_id)
+    return SampleWorkerInput(
+        task=task,
+        total_tasks=total_tasks,
+        preprocessing_context=_sample_preprocessing_context_for_task(cfg, task),
+    )
 
 
 def _resolve_worker_task(
@@ -39,62 +61,76 @@ def _resolve_worker_task(
     return tasks[task_id - 1], len(tasks)
 
 
-def _validate_sample_context_complete(
-    context: SamplePreprocessingContext,
-    required_groups: tuple[NormalizationBoundsGroupKey, ...],
-    *,
-    require_bounds: bool,
-) -> None:
-    for group in required_groups:
-        key = NativeVolumeKey(round_id=group.round_id, channel_id=group.channel_id)
-        _ = context.raw_path_for(key)
-        if require_bounds:
-            _ = context.sample_bound_for(key)
-
-
-def _worker_volume_context(
-    task: SampleTask,
-    round_id: int,
-    channel_id: int,
-) -> str:
-    return (
-        f"sample {task.sample_id!r} position {task.position_id} "
-        f"round {round_id} channel {channel_id}"
+def _sample_shared_expectation(
+    cfg: ExperimentConfig,
+    sample_id: str,
+) -> SampleSharedExpectation:
+    return SampleSharedExpectation(
+        sample_id=sample_id,
+        position_ids=tuple(
+            int(task.position_id) for task in cfg.dataset.tasks_for_sample(sample_id)
+        ),
+        sequencing_groups=tuple(
+            SampleSharedGroupKey(round_id=int(round_id), channel_id=int(channel_id))
+            for round_id, channel_id in sequencing_volumes(cfg)
+        ),
     )
 
 
-def _resolve_deferred_manifest_paths(
-    cfg: ExperimentConfig,
+def _position_from_shared_artifact(
+    artifact: SampleSharedArtifact,
     task: SampleTask,
-    manifest: SampleManifest,
-) -> SampleManifest:
-    loader: ImageLoader | None = None
-    resolved_volumes: list[SampleManifestVolume] = []
-    for volume in manifest.volumes:
-        if volume.position_id != task.position_id or volume.source_path is not None:
-            resolved_volumes.append(volume)
-            continue
-        if loader is None:
-            loader = ImageLoader(cfg)
-        try:
-            source_path = loader._get_path(
-                int(volume.position_id), int(volume.round_id), int(volume.channel_id)
-            )
-        except (FileNotFoundError, ValueError, IndexError, KeyError, TypeError) as exc:
-            raise SamplePreflightError(
-                task.sample_id,
-                f"{_worker_volume_context(task, int(volume.round_id), int(volume.channel_id))}: {exc}",
-            ) from exc
-        resolved_volumes.append(
-            SampleManifestVolume(
-                sample_id=volume.sample_id,
-                position_id=int(volume.position_id),
-                round_id=int(volume.round_id),
-                channel_id=int(volume.channel_id),
-                source_path=str(source_path),
+) -> SampleSharedPosition:
+    for position in artifact.positions:
+        if int(position.position_id) == int(task.position_id):
+            return position
+    raise SamplePreflightError(
+        task.sample_id,
+        f"sample shared artifact is missing position {int(task.position_id)}",
+    )
+
+
+def _context_from_shared_position(
+    task: SampleTask,
+    position: SampleSharedPosition,
+) -> SamplePreprocessingContext:
+    raw_paths: list[SampleRawPathBinding] = []
+    sample_bounds: list[SampleNormalizationBoundBinding] = []
+    for volume in position.volumes:
+        key = NativeVolumeKey(
+            round_id=int(volume.round_id),
+            channel_id=int(volume.channel_id),
+        )
+        raw_paths.append(SampleRawPathBinding(key=key, path=volume.source_path))
+        sample_bounds.append(
+            SampleNormalizationBoundBinding(
+                key=key,
+                dtype=volume.dtype,
+                lower=float(volume.lower),
+                upper=float(volume.upper),
             )
         )
-    return manifest.model_copy(update={"volumes": tuple(resolved_volumes)})
+    return SamplePreprocessingContext(
+        sample_id=task.sample_id,
+        position_id=int(task.position_id),
+        raw_paths=tuple(raw_paths),
+        sample_bounds=tuple(sample_bounds),
+    )
+
+
+def _load_sample_preprocessing_context(
+    cfg: ExperimentConfig,
+    task: SampleTask,
+) -> SamplePreprocessingContext:
+    output_root = Path(cfg.pipeline.output.directory)
+    artifact = load_sample_shared_artifact(
+        get_sample_shared_path(output_root, task.sample_id),
+        _sample_shared_expectation(cfg, task.sample_id),
+    )
+    return _context_from_shared_position(
+        task,
+        _position_from_shared_artifact(artifact, task),
+    )
 
 
 def _sample_preprocessing_context_for_task(
@@ -107,42 +143,11 @@ def _sample_preprocessing_context_for_task(
         raise SamplePreflightError("configuration", str(exc)) from exc
     if normalizer is None:
         return None
-
-    output_root = Path(cfg.pipeline.output.directory)
-    bounds = None
-    required_groups = tuple(
-        NormalizationBoundsGroupKey(round_id=round_id, channel_id=channel_id)
-        for round_id, channel_id in sequencing_volumes(cfg)
-    )
+    if normalizer.scope == "position":
+        return None
     try:
-        if normalizer.scope == "position":
-            manifest = load_sample_manifest(
-                get_sample_manifest_path(output_root, task.sample_id)
-            )
-            validate_sample_manifest_complete(cfg, task.sample_id, manifest)
-            manifest = _resolve_deferred_manifest_paths(cfg, task, manifest)
-        else:
-            release_artifacts = load_sample_calibration_release_artifacts(
-                output_root,
-                task.sample_id,
-                required_groups,
-            )
-            manifest = release_artifacts.manifest
-            validate_sample_manifest_complete(cfg, task.sample_id, manifest)
-            bounds = release_artifacts.bounds
-        context = SamplePreprocessingContext.from_sample_artifacts(
-            sample_id=task.sample_id,
-            position_id=task.position_id,
-            manifest=manifest,
-            bounds=bounds,
-        )
-        _validate_sample_context_complete(
-            context,
-            required_groups,
-            require_bounds=normalizer.scope == "sample",
-        )
+        return _load_sample_preprocessing_context(cfg, task)
     except SamplePreflightError:
         raise
-    except (OSError, SampleArtifactValidationError, ValueError) as exc:
+    except (OSError, SampleSharedArtifactValidationError, ValueError) as exc:
         raise SamplePreflightError(task.sample_id, str(exc)) from exc
-    return context

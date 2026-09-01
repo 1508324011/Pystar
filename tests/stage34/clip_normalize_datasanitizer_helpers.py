@@ -9,12 +9,7 @@ import tifffile
 import yaml
 
 from pystar import preprocessing as preprocessing_module
-from pystar._sample_artifacts import (
-    NormalizationBounds,
-    NormalizationBoundsGroup,
-    NormalizationBoundsGroupKey,
-)
-from pystar._sample_calibration import SampleManifest, SampleManifestVolume
+from pystar._sample_worker_context import resolve_sample_worker_input
 from pystar.infrastructure import load_config
 
 
@@ -90,45 +85,32 @@ def normalizer(scope: str) -> dict[str, Any]:
     }
 
 
-def sample_context(preflight: Any, position_id: int) -> Any:
-    return preprocessing_module.SamplePreprocessingContext.from_sample_preflight(
-        preflight,
-        position_id=position_id,
+def sample_context(cfg: Any, *, sample_id: str = "sample_a", task_id: int = 1) -> Any:
+    worker_input = resolve_sample_worker_input(
+        cfg, task_id=task_id, sample_id=sample_id
     )
+    if worker_input.preprocessing_context is None:
+        raise AssertionError("sample scope should provide preprocessing context")
+    return worker_input.preprocessing_context
 
 
 def manual_context(source_path: Path, bounds_dtype: str = "uint16") -> Any:
-    manifest = SampleManifest(
-        schema_name="pystar.sample_manifest",
-        schema_version=1,
+    key = preprocessing_module.NativeVolumeKey(round_id=1, channel_id=0)
+    return preprocessing_module.SamplePreprocessingContext(
         sample_id="sample_a",
-        volumes=(
-            SampleManifestVolume(
-                sample_id="sample_a",
-                position_id=1,
-                round_id=1,
-                channel_id=0,
-                source_path=str(source_path),
+        position_id=1,
+        raw_paths=(
+            preprocessing_module.SampleRawPathBinding(
+                key=key,
+                path=source_path,
             ),
         ),
-    )
-    bounds = NormalizationBounds(
-        schema_name="pystar.sample_normalization_bounds",
-        schema_version=1,
-        algorithm="integer_histogram_linear_v1",
-        groups=(
-            NormalizationBoundsGroup(
-                key=NormalizationBoundsGroupKey(round_id=1, channel_id=0),
+        sample_bounds=(
+            preprocessing_module.SampleNormalizationBoundBinding(
+                key=key,
                 dtype=bounds_dtype,
                 lower=100.0,
                 upper=1600.0,
-                pixel_count=4,
             ),
         ),
-    )
-    return preprocessing_module.SamplePreprocessingContext.from_sample_artifacts(
-        sample_id="sample_a",
-        position_id=1,
-        manifest=manifest,
-        bounds=bounds,
     )
