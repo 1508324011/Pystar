@@ -27,10 +27,7 @@ from pystar.preprocessing import (
     DataSanitizer,
 )
 from pystar.registration import RegistrationEngine
-from pystar._sample_worker_context import (
-    _resolve_worker_task,
-    _sample_preprocessing_context_for_task,
-)
+from pystar._sample_worker_context import resolve_sample_worker_input
 from pystar.sample_scheduler import (
     SamplePreflightError,
 )
@@ -81,11 +78,6 @@ def main() -> None:
     _ = parser.add_argument(
         "--sample", required=False, help="Run one declared sample locally"
     )
-    _ = parser.add_argument(
-        "--recalibrate",
-        action="store_true",
-        help="Accept launcher recalibration state after sample preflight",
-    )
     args = parser.parse_args()
     config_path = args.config
     task_id = int(args.task_id)
@@ -99,14 +91,14 @@ def main() -> None:
         sys.exit(1)
 
     try:
-        current_task, total_jobs = _resolve_worker_task(cfg, task_id, sample_id)
-        preprocessing_context = _sample_preprocessing_context_for_task(
-            cfg, current_task
-        )
+        worker_input = resolve_sample_worker_input(cfg, task_id, sample_id)
     except (ValueError, SamplePreflightError) as e:
         print(f"FATAL: {e}")
         sys.exit(1)
 
+    current_task = worker_input.task
+    total_jobs = worker_input.total_tasks
+    preprocessing_context = worker_input.preprocessing_context
     current_fov = int(current_task.fov_id)
 
     # 3. 初始化日志
