@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
@@ -38,7 +38,7 @@ def main() -> int:
     selection = "all" if args.sample is None else args.sample
     print(
         "SAMPLE_PREFLIGHT "
-        f"samples={len(result.samples)} "
+        f"samples={len(result.sample_ids)} "
         f"tasks={len(result.tasks)} "
         f"selection={selection}"
     )

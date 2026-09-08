@@ -15,12 +15,10 @@ from ._normalization import (
     IntegerHistogramDtype,
     IntegerNormalizationError,
     integer_histogram_for_image,
-    integer_histogram_percentile,
     integer_percentile_range,
     pool_integer_histogram_bounds,
 )
 from .infrastructure import ExperimentConfig
-
 
 HistogramDtype = IntegerHistogramDtype
 HISTOGRAM_LENGTHS = INTEGER_HISTOGRAM_LENGTHS
@@ -129,23 +127,6 @@ def histogram_for_pixels(pixels: np.ndarray) -> tuple[HistogramDtype, np.ndarray
     except IntegerNormalizationError as exc:
         raise HistogramCalibrationError(exc.reason) from exc
     return histogram.dtype, histogram.bins, histogram.pixel_count
-
-
-def quantile_from_histogram(histogram: np.ndarray, quantile: float) -> float:
-    """Compute a rank-interpolated quantile from an integer histogram."""
-    try:
-        return integer_histogram_percentile(
-            IntegerHistogram(
-                dtype="uint16"
-                if len(histogram) == HISTOGRAM_LENGTHS["uint16"]
-                else "uint8",
-                bins=histogram.astype(np.int64, copy=False),
-                pixel_count=int(histogram.sum()),
-            ),
-            quantile * 100.0,
-        )
-    except IntegerNormalizationError as exc:
-        raise HistogramCalibrationError(exc.reason) from exc
 
 
 def calibrate_histograms(

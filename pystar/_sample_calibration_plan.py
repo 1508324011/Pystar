@@ -3,10 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-
 from ._io_paths import get_sample_calibration_partial_path
-from ._sample_calibration import HistogramDtype, sequencing_volumes
+from ._sample_calibration import sequencing_volumes
 from .infrastructure import ExperimentConfig, SampleTask
 
 
@@ -14,40 +12,6 @@ from .infrastructure import ExperimentConfig, SampleTask
 class SampleCalibrationShard:
     shard_id: int
     position_ids: tuple[int, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class SampleCalibrationPathRecord:
-    position_id: int
-    round_id: int
-    channel_id: int
-    source_path: str
-
-
-@dataclass(frozen=True, slots=True)
-class SampleCalibrationPartialGroup:
-    group_key: tuple[int, int]
-    dtype: HistogramDtype
-    histogram: np.ndarray
-
-
-@dataclass(frozen=True, slots=True)
-class SampleCalibrationPartial:
-    invocation_id: str
-    sample_id: str
-    shard_id: int
-    position_ids: tuple[int, ...]
-    groups: tuple[SampleCalibrationPartialGroup, ...]
-    paths: tuple[SampleCalibrationPathRecord, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class SampleCalibrationPartialExpectation:
-    invocation_id: str
-    sample_id: str
-    shard_id: int
-    position_ids: tuple[int, ...]
-    groups: tuple[tuple[int, int], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +46,7 @@ def build_sample_calibration_plan(
     if not required_groups:
         raise ValueError("sample calibration plan requires sequencing groups")
 
-    ordered_positions = tuple(sorted({int(task.position_id) for task in tasks}))
+    ordered_positions = tuple(sorted({task.position_id for task in tasks}))
     shards = tuple(
         SampleCalibrationShard(
             shard_id=index + 1,

@@ -2,18 +2,46 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 from zipfile import BadZipFile
 
 import numpy as np
 
 from ._sample_calibration import HISTOGRAM_LENGTHS, HistogramDtype
-from ._sample_calibration_plan import (
-    SampleCalibrationPartial,
-    SampleCalibrationPartialExpectation,
-    SampleCalibrationPartialGroup,
-    SampleCalibrationPathRecord,
-)
+
+
+@dataclass(frozen=True, slots=True)
+class SampleCalibrationPathRecord:
+    position_id: int
+    round_id: int
+    channel_id: int
+    source_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class SampleCalibrationPartialGroup:
+    group_key: tuple[int, int]
+    dtype: HistogramDtype
+    histogram: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class SampleCalibrationPartial:
+    invocation_id: str
+    sample_id: str
+    shard_id: int
+    position_ids: tuple[int, ...]
+    groups: tuple[SampleCalibrationPartialGroup, ...]
+    paths: tuple[SampleCalibrationPathRecord, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SampleCalibrationPartialExpectation:
+    invocation_id: str
+    sample_id: str
+    shard_id: int
+    position_ids: tuple[int, ...]
+    groups: tuple[tuple[int, int], ...]
 
 
 SAMPLE_CALIBRATION_PARTIAL_SCHEMA_VERSION: Final = 1
@@ -70,33 +98,26 @@ def load_sample_calibration_partial(
                 "unexpected NPZ fields",
             )
             loaded = {name: arrays[name] for name in SAMPLE_CALIBRATION_PARTIAL_KEYS}
-        partial = _parse_partial(path, loaded)
+        schema_version = _int(path, loaded, "schema_version")
+        _expect(
+            path,
+            schema_version == SAMPLE_CALIBRATION_PARTIAL_SCHEMA_VERSION,
+            "schema_version does not match",
+        )
+        partial = SampleCalibrationPartial(
+            invocation_id=_text(path, loaded, "invocation_id"),
+            sample_id=_text(path, loaded, "sample_id"),
+            shard_id=_int(path, loaded, "shard_id"),
+            position_ids=_ints(path, loaded, "position_ids"),
+            groups=_groups(path, loaded),
+            paths=_paths(path, loaded),
+        )
         _validate_partial(path, partial, expectation)
     except SampleCalibrationPartialReadError:
         raise
     except _READ_ERRORS as exc:
         raise SampleCalibrationPartialReadError(path, str(exc)) from exc
     return partial
-
-
-def _parse_partial(
-    path: Path, arrays: dict[str, np.ndarray]
-) -> SampleCalibrationPartial:
-    _reject_object_arrays(path, arrays)
-    _expect(
-        path,
-        _int(path, arrays, "schema_version")
-        == SAMPLE_CALIBRATION_PARTIAL_SCHEMA_VERSION,
-        "schema_version does not match",
-    )
-    return SampleCalibrationPartial(
-        invocation_id=_text(path, arrays, "invocation_id"),
-        sample_id=_text(path, arrays, "sample_id"),
-        shard_id=_int(path, arrays, "shard_id"),
-        position_ids=_ints(path, arrays, "position_ids"),
-        groups=_groups(path, arrays),
-        paths=_paths(path, arrays),
-    )
 
 
 def _groups(
@@ -107,28 +128,29 @@ def _groups(
     dtype_codes = _ints(path, arrays, "group_dtype_codes")
     offsets = _ints(path, arrays, "histogram_offsets")
     bins = _int_array(path, arrays, "histogram_bins")
-    group_count = len(round_ids)
     _expect(
         path,
-        len(channel_ids) == group_count and len(dtype_codes) == group_count,
+        len(round_ids) == len(channel_ids) == len(dtype_codes),
         "group arrays have mismatched lengths",
     )
     _expect(
         path,
-        len(offsets) == group_count + 1 and offsets[:1] == (0,),
+        len(offsets) == len(round_ids) + 1 and offsets[:1] == (0,),
         "histogram offsets are invalid",
     )
     _expect(
         path,
-        offsets[-1] == int(bins.size)
-        and all(left <= right for left, right in zip(offsets, offsets[1:])),
+        offsets[-1] == bins.size
+        and all(
+            left <= right for left, right in zip(offsets[:-1], offsets[1:], strict=True)
+        ),
         "histogram offsets do not match bins",
     )
     _expect(path, not bool(np.any(bins < 0)), "histogram bins must be nonnegative")
 
     groups: list[SampleCalibrationPartialGroup] = []
     for index, (dtype_code, start, stop) in enumerate(
-        zip(dtype_codes, offsets, offsets[1:])
+        zip(dtype_codes, offsets[:-1], offsets[1:], strict=True)
     ):
         dtype = _dtype(path, dtype_code)
         histogram = bins[start:stop].astype(np.int64, copy=True)
@@ -137,9 +159,7 @@ def _groups(
             histogram.size == HISTOGRAM_LENGTHS[dtype],
             "histogram width does not match dtype",
         )
-        _expect(
-            path, int(histogram.sum()) > 0, "histogram pixel count must be positive"
-        )
+        _expect(path, histogram.sum() > 0, "histogram pixel count must be positive")
         groups.append(
             SampleCalibrationPartialGroup(
                 group_key=(round_ids[index], channel_ids[index]),
@@ -165,7 +185,7 @@ def _paths(
     return tuple(
         SampleCalibrationPathRecord(position_id, round_id, channel_id, source_path)
         for position_id, round_id, channel_id, source_path in zip(
-            position_ids, round_ids, channel_ids, source_paths
+            position_ids, round_ids, channel_ids, source_paths, strict=True
         )
     )
 
@@ -175,19 +195,13 @@ def _validate_partial(
     partial: SampleCalibrationPartial,
     expectation: SampleCalibrationPartialExpectation,
 ) -> None:
-    expected = expectation
-    checks = (
-        (partial.invocation_id, expected.invocation_id, "invocation_id does not match"),
-        (partial.sample_id, expected.sample_id, "sample_id does not match"),
-        (partial.shard_id, expected.shard_id, "shard_id does not match"),
-        (
-            partial.position_ids,
-            expected.position_ids,
-            "position coverage does not match",
-        ),
-    )
-    for actual, expected, reason in checks:
-        _expect(path, actual == expected, reason)
+    for name, reason in (
+        ("invocation_id", "invocation_id does not match"),
+        ("sample_id", "sample_id does not match"),
+        ("shard_id", "shard_id does not match"),
+        ("position_ids", "position coverage does not match"),
+    ):
+        _expect(path, getattr(partial, name) == getattr(expectation, name), reason)
     group_keys = tuple(group.group_key for group in partial.groups)
     _expect(path, group_keys == expectation.groups, "group coverage does not match")
     expected_paths = tuple(
@@ -209,11 +223,6 @@ def _validate_partial(
         )
 
 
-def _reject_object_arrays(path: Path, arrays: dict[str, np.ndarray]) -> None:
-    for name, array in arrays.items():
-        _expect(path, not array.dtype.hasobject, f"{name} uses object dtype")
-
-
 def _int(path: Path, arrays: dict[str, np.ndarray], name: str) -> int:
     array = arrays[name]
     _expect(
@@ -221,7 +230,7 @@ def _int(path: Path, arrays: dict[str, np.ndarray], name: str) -> int:
         array.ndim == 0 and array.dtype.kind in "iu",
         f"{name} has invalid shape or dtype",
     )
-    return int(array.item())
+    return cast(int, array.item())
 
 
 def _text(path: Path, arrays: dict[str, np.ndarray], name: str) -> str:
@@ -235,7 +244,7 @@ def _text(path: Path, arrays: dict[str, np.ndarray], name: str) -> str:
 
 
 def _ints(path: Path, arrays: dict[str, np.ndarray], name: str) -> tuple[int, ...]:
-    return tuple(int(value) for value in _int_array(path, arrays, name).tolist())
+    return tuple(cast(list[int], _int_array(path, arrays, name).tolist()))
 
 
 def _int_array(path: Path, arrays: dict[str, np.ndarray], name: str) -> np.ndarray:

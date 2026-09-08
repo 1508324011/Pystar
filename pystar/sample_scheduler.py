@@ -15,10 +15,6 @@ class SamplePreparationResult:
     tasks: tuple[SampleTask, ...]
     sample_ids: tuple[str, ...]
 
-    @property
-    def samples(self) -> tuple[str, ...]:
-        return self.sample_ids
-
 
 def resolve_scheduled_tasks(
     config: ExperimentConfig,

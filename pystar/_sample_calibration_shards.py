@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import IO
@@ -19,16 +19,12 @@ from ._sample_calibration import (
 from ._sample_calibration_partials import (
     SAMPLE_CALIBRATION_DTYPE_CODES,
     SAMPLE_CALIBRATION_PARTIAL_SCHEMA_VERSION,
-)
-from ._sample_calibration_plan import (
     SampleCalibrationPartial,
     SampleCalibrationPartialGroup,
     SampleCalibrationPathRecord,
-    SampleCalibrationPlan,
-    SampleCalibrationShard,
 )
+from ._sample_calibration_plan import SampleCalibrationPlan, SampleCalibrationShard
 from .infrastructure import ExperimentConfig, SampleTask
-
 
 SequencingGroup = tuple[int, int]
 
@@ -99,7 +95,7 @@ def run_sample_calibration_shard(
 def _tasks_for_shard(
     plan: SampleCalibrationPlan, shard: SampleCalibrationShard
 ) -> tuple[SampleTask, ...]:
-    tasks_by_position = {int(task.position_id): task for task in plan.tasks}
+    tasks_by_position = {task.position_id: task for task in plan.tasks}
     return tuple(tasks_by_position[position_id] for position_id in shard.position_ids)
 
 
@@ -137,7 +133,7 @@ def _read_required_volume(
             pixel_count=pixel_count,
         ),
         SampleCalibrationPathRecord(
-            position_id=int(task.position_id),
+            position_id=task.position_id,
             round_id=round_id,
             channel_id=channel_id,
             source_path=str(source_path.resolve()),
@@ -155,7 +151,7 @@ def _shard_error(
     return SampleCalibrationShardError(
         context.plan.sample_id,
         context.shard.shard_id,
-        int(task.position_id),
+        task.position_id,
         round_id,
         channel_id,
         reason,
