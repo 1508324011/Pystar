@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Callable, Final, Literal
+from typing import Final, Literal
 
 import numpy as np
 
@@ -11,6 +11,7 @@ from pystar._sample_calibration_plan import (
     SampleCalibrationPlan,
     SampleCalibrationShard,
 )
+from pystar.infrastructure import ExperimentConfig
 
 from sample_calibration_distributed_contract_helpers import (
     DTYPE_CODES,
@@ -61,7 +62,7 @@ FaultMutator = Callable[[PartialArrays], None]
 
 @dataclass(frozen=True, slots=True)
 class NpzFixture:
-    cfg: SimpleNamespace
+    cfg: ExperimentConfig
     output_root: Path
     plan: SampleCalibrationPlan
     invocation_id: str = INVOCATION_ID
@@ -204,15 +205,24 @@ FAULT_MUTATORS: Final[dict[FaultKind, tuple[FaultMutator, ...]]] = {
     ),
     "zero_pixel_histogram": (_zero_first_histogram,),
     "unknown_dtype_code": (_set_item("group_dtype_codes", 0, 99),),
-    "scalar_source_paths": (_set("source_paths", np.asarray("/tmp/source.tif")),),
+    "scalar_source_paths": (
+        _set("source_paths", np.asarray("/pystar-fixture/source.tif")),
+    ),
     "short_source_paths": (_trim("source_paths"),),
     "object_source_paths": (
-        _set("source_paths", np.asarray(["/tmp/source.tif"], dtype=object)),
+        _set(
+            "source_paths",
+            np.asarray(["/pystar-fixture/source.tif"], dtype=object),
+        ),
     ),
     "non_utf8_source_path": (_non_utf8_source_path,),
     "relative_source_path": (_set_item("source_paths", 0, "relative.tif"),),
     "unresolved_source_path": (
-        _set_item("source_paths", 0, "/tmp/../tmp/pystar-unresolved.tif"),
+        _set_item(
+            "source_paths",
+            0,
+            "/pystar-fixture/../pystar-fixture/unresolved.tif",
+        ),
     ),
     "wrong_position_coverage": (
         _set("position_ids", np.asarray([999], dtype=np.int32)),

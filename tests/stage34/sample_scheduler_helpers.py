@@ -3,11 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import numpy as np
 import tifffile
 
-from pystar.infrastructure import SampleTask
+from pystar.infrastructure import ExperimentConfig, SampleTask
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +34,7 @@ def config(
     ),
     sequence: tuple[SimpleNamespace, ...] = (),
     filename_pattern: str = "round{round:03d}/Position{fov}/image_ch{ch}.tif",
-) -> SimpleNamespace:
+) -> ExperimentConfig:
     tasks = tuple(
         SampleTask(sample_id=sample_id, position_id=position_id)
         for sample_id, positions in samples
@@ -48,11 +49,14 @@ def config(
         round_structure={1: [0, 1], 2: [0]},
         channel_roles={0: "seq", 1: "aux"},
     )
-    return SimpleNamespace(
-        dataset=dataset,
-        pipeline=SimpleNamespace(
-            output=SimpleNamespace(directory=str(tmp_path / "output")),
-            preprocessing=SimpleNamespace(sequence=sequence),
+    return cast(
+        ExperimentConfig,
+        SimpleNamespace(
+            dataset=dataset,
+            pipeline=SimpleNamespace(
+                output=SimpleNamespace(directory=str(tmp_path / "output")),
+                preprocessing=SimpleNamespace(sequence=sequence),
+            ),
         ),
     )
 
@@ -66,7 +70,7 @@ def normalizer(scope: str) -> SimpleNamespace:
 
 
 def write_raw(
-    cfg: SimpleNamespace,
+    cfg: ExperimentConfig,
     position_id: int,
     round_id: int,
     channel_id: int,

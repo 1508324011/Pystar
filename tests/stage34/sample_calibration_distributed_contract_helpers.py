@@ -1,23 +1,20 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Final, TypeAlias
 
 import numpy as np
+from sample_scheduler_helpers import config, normalizer, write_raw
 
 from pystar._sample_calibration import NormalizationSpec, normalization_spec
 from pystar._sample_calibration_plan import (
     SampleCalibrationPlan,
     SampleCalibrationShard,
 )
-from pystar.infrastructure import SampleTask
+from pystar.infrastructure import ExperimentConfig, SampleTask
 from pystar.sample_scheduler import resolve_scheduled_tasks
-
-from sample_scheduler_helpers import config, normalizer, write_raw
-
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
@@ -60,7 +57,7 @@ class BoundsRecord:
 
 def sample_config(
     tmp_path: Path, *, positions: tuple[int, ...] = (1, 2)
-) -> SimpleNamespace:
+) -> ExperimentConfig:
     return config(
         tmp_path,
         samples=((SAMPLE_ID, positions),),
@@ -68,12 +65,12 @@ def sample_config(
     )
 
 
-def sample_tasks(cfg: SimpleNamespace) -> tuple[SampleTask, ...]:
+def sample_tasks(cfg: ExperimentConfig) -> tuple[SampleTask, ...]:
     return resolve_scheduled_tasks(cfg, SAMPLE_ID)
 
 
 def sample_plan(
-    cfg: SimpleNamespace, *, invocation_id: str = INVOCATION_ID
+    cfg: ExperimentConfig, *, invocation_id: str = INVOCATION_ID
 ) -> SampleCalibrationPlan:
     tasks = sample_tasks(cfg)
     position_ids = tuple(int(task.position_id) for task in tasks)
@@ -86,7 +83,7 @@ def sample_plan(
     )
 
 
-def sample_normalization_spec(cfg: SimpleNamespace) -> NormalizationSpec:
+def sample_normalization_spec(cfg: ExperimentConfig) -> NormalizationSpec:
     spec = normalization_spec(cfg)
     assert spec is not None
     assert spec.scope == "sample"
@@ -108,7 +105,7 @@ def shards_for_positions(
     )
 
 
-def write_serial_raw_inputs(cfg: SimpleNamespace) -> None:
+def write_serial_raw_inputs(cfg: ExperimentConfig) -> None:
     for task in cfg.dataset.sample_tasks:
         for round_id in (1, 2):
             write_raw(
@@ -161,14 +158,14 @@ def assert_only_shared_json(output_root: Path, sample_id: str = SAMPLE_ID) -> No
     assert files == [f"sample_shared/{sample_id}.json"]
 
 
-def expected_shared_payload(cfg: SimpleNamespace) -> JsonObject:
+def expected_shared_payload(cfg: ExperimentConfig) -> JsonObject:
     bounds_by_group = {
         (record.round_id, record.channel_id): record
         for record in expected_bounds(SAMPLE_POSITION_IDS)
     }
-    positions: list[JsonObject] = []
+    positions: list[JsonValue] = []
     for position_id in SAMPLE_POSITION_IDS:
-        volumes: list[JsonObject] = []
+        volumes: list[JsonValue] = []
         for round_id, channel_id in SAMPLE_GROUPS:
             bounds = bounds_by_group[(round_id, channel_id)]
             volumes.append(
@@ -190,7 +187,7 @@ def expected_shared_payload(cfg: SimpleNamespace) -> JsonObject:
     }
 
 
-def raw_path(cfg: SimpleNamespace, position_id: int, round_id: int) -> Path:
+def raw_path(cfg: ExperimentConfig, position_id: int, round_id: int) -> Path:
     return (
         cfg.dataset.raw_data_path
         / f"round{round_id:03d}"

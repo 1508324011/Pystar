@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from numbers import Real
-from typing import Final, Literal
+from typing import cast, Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -262,4 +262,4 @@ def clip_percentile_normalize(
 
 
 def normalized_float_to_uint8(image: NDArray[np.generic]) -> NDArray[np.uint8]:
-    return img_as_ubyte(np.clip(image, 0, 1))
+    return cast(NDArray[np.uint8], img_as_ubyte(np.clip(image, 0, 1)))

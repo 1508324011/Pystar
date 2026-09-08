@@ -446,8 +446,8 @@ def op_clip_percentile_normalize(
 
     lower, upper = integer_histogram_percentile_bounds(
         img,
-        min_percentile=params.get("min_percentile"),
-        max_percentile=params.get("max_percentile"),
+        min_percentile=cast(float, params.get("min_percentile")),
+        max_percentile=cast(float, params.get("max_percentile")),
     )
     return clip_percentile_normalize(img, lower=lower, upper=upper)
 

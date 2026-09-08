@@ -4,10 +4,11 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
-from pystar.infrastructure import SampleTask
+from pystar.infrastructure import ExperimentConfig, SampleTask
 
 import scripts.batch_pystar as batch_pystar
 
@@ -177,7 +178,7 @@ def install_worker_fakes(
         ) -> None:
             self.matlab_session_owner = matlab_session_owner
             self._inner = real_data_sanitizer(
-                config,
+                cast(ExperimentConfig, config),
                 matlab_session_owner=matlab_session_owner,
                 preprocessing_context=preprocessing_context,
             )

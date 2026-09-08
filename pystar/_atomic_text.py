@@ -4,7 +4,7 @@ from collections.abc import Callable
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TextIO
+from typing import cast, TextIO
 
 
 def write_atomic_text(path: Path, payload: str) -> None:
@@ -34,7 +34,7 @@ def write_atomic_stream(
             delete=False,
         ) as stream:
             owned_temporary_path = Path(stream.name)
-            write_payload(stream)
+            write_payload(cast(TextIO, stream))
             stream.flush()
             os.fsync(stream.fileno())
         owned_temporary_path.replace(path)

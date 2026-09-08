@@ -2,10 +2,21 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from sample_shared_contract_helpers import (
+    JsonObject,
+    JsonValue,
+    expected_two_position_payload,
+    output_files,
+    sample_a_contract,
+    shared_temp_files,
+    write_initial_sample_raw,
+    write_shared_payload,
+)
 
 from pystar._sample_artifacts import (
     SampleSharedArtifact,
@@ -14,15 +25,6 @@ from pystar._sample_artifacts import (
     SampleSharedGroupKey,
     load_sample_shared_artifact,
     write_sample_shared_artifact,
-)
-
-from sample_shared_contract_helpers import (
-    expected_two_position_payload,
-    output_files,
-    sample_a_contract,
-    shared_temp_files,
-    write_initial_sample_raw,
-    write_shared_payload,
 )
 
 
@@ -37,7 +39,7 @@ class _InterruptedReplaceCase:
     repeat_index: int
 
 
-def _artifact_from_payload(payload: dict[str, object]) -> SampleSharedArtifact:
+def _artifact_from_payload(payload: JsonObject) -> SampleSharedArtifact:
     return SampleSharedArtifact.model_validate_json(json.dumps(payload))
 
 
@@ -168,7 +170,7 @@ def test_reader_rejects_string_sample_shared_bounds(
     ],
 )
 def test_reader_rejects_position_divergent_sample_shared_dtype_and_bounds(
-    tmp_path: Path, volume_update: dict[str, object]
+    tmp_path: Path, volume_update: Mapping[str, JsonValue]
 ) -> None:
     # Given
     from sample_scheduler_helpers import config

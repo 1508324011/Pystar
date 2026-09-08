@@ -21,7 +21,9 @@ def test_sample_scope_rejects_unsupported_dtype_without_authoritative_json_or_ar
     tmp_path: Path,
 ) -> None:
     # Given
-    cfg = config(tmp_path, samples=(("sample_a", (1,)),), sequence=(normalizer("sample"),))
+    cfg = config(
+        tmp_path, samples=(("sample_a", (1,)),), sequence=(normalizer("sample"),)
+    )
     write_raw(cfg, 1, 1, 0, [0, 1, 2, 3], "float32")
     write_raw(cfg, 1, 2, 0, [0, 10, 20, 30], "uint8")
     output_root = Path(cfg.pipeline.output.directory)
@@ -39,7 +41,9 @@ def test_sample_scope_rejects_missing_raw_without_authoritative_json_or_artifact
     tmp_path: Path,
 ) -> None:
     # Given
-    cfg = config(tmp_path, samples=(("sample_a", (1,)),), sequence=(normalizer("sample"),))
+    cfg = config(
+        tmp_path, samples=(("sample_a", (1,)),), sequence=(normalizer("sample"),)
+    )
     write_raw(cfg, 1, 1, 0, [0, 10, 20, 30], "uint8")
     output_root = Path(cfg.pipeline.output.directory)
     contract = sample_a_contract(output_root)

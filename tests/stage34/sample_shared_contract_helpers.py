@@ -3,17 +3,15 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TypeAlias
 
 import pytest
 import tifffile
+from sample_scheduler_helpers import write_raw
 
 from pystar._io_paths import get_sample_shared_path
 from pystar._sample_artifacts import SAMPLE_SHARED_SCHEMA, SAMPLE_SHARED_SCHEMA_VERSION
-
-from sample_scheduler_helpers import write_raw
-
+from pystar.infrastructure import ExperimentConfig
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
@@ -55,7 +53,7 @@ def shared_temp_files(path: Path) -> tuple[str, ...]:
     return tuple(sorted(temp.name for temp in path.parent.glob(f".{path.name}.*.tmp")))
 
 
-def write_initial_sample_raw(cfg: SimpleNamespace) -> tuple[Path, Path, Path, Path]:
+def write_initial_sample_raw(cfg: ExperimentConfig) -> tuple[Path, Path, Path, Path]:
     return (
         write_raw(cfg, 1, 1, 0, [0, 10, 20, 30], "uint8"),
         write_raw(cfg, 1, 2, 0, [0, 100, 200, 300], "uint16"),
@@ -64,7 +62,7 @@ def write_initial_sample_raw(cfg: SimpleNamespace) -> tuple[Path, Path, Path, Pa
     )
 
 
-def rewrite_round_one_with_new_values(cfg: SimpleNamespace) -> tuple[Path, Path]:
+def rewrite_round_one_with_new_values(cfg: ExperimentConfig) -> tuple[Path, Path]:
     return (
         write_raw(cfg, 1, 1, 0, [0, 100, 200, 250], "uint8"),
         write_raw(cfg, 2, 1, 0, [0, 110, 210, 255], "uint8"),

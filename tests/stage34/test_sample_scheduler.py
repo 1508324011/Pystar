@@ -102,7 +102,10 @@ def test_sample_scope_publishes_one_authoritative_json_with_exact_paths_and_boun
 
     # Then
     assert output_files(output_root) == ("sample_shared/sample_a.json",)
-    assert json.loads(sample_a_contract(output_root).path.read_text(encoding="utf-8")) == expected
+    assert (
+        json.loads(sample_a_contract(output_root).path.read_text(encoding="utf-8"))
+        == expected
+    )
 
 
 def test_sample_scope_pins_the_selected_path_before_later_glob_matches(
@@ -130,6 +133,6 @@ def test_sample_scope_pins_the_selected_path_before_later_glob_matches(
 
     # Then
     assert one_position_contract(output_root).path.is_file()
-    assert json.loads(one_position_contract(output_root).path.read_text(encoding="utf-8")) == (
-        expected_one_position_payload(source_paths)
-    )
+    assert json.loads(
+        one_position_contract(output_root).path.read_text(encoding="utf-8")
+    ) == (expected_one_position_payload(source_paths))
