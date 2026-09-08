@@ -12,7 +12,7 @@ import re
 
 
 _SAMPLE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
-_RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_INVOCATION_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,16 +29,12 @@ def _validated_sample_id(sample_id: str) -> str:
     return sample_id
 
 
-def _validated_run_id(run_id: str) -> str:
-    if _RUN_ID_PATTERN.fullmatch(run_id) is None:
-        raise ValueError("run_id must match sample calibration path safety rules")
-    return run_id
-
-
-def _sample_artifact_path(
-    output_root: Path, sample_id: str, filename_suffix: str
-) -> Path:
-    return output_root / f"sample_{_validated_sample_id(sample_id)}_{filename_suffix}"
+def _validated_invocation_id(invocation_id: str) -> str:
+    if _INVOCATION_ID_PATTERN.fullmatch(invocation_id) is None:
+        raise ValueError(
+            "invocation_id must match sample calibration path safety rules"
+        )
+    return invocation_id
 
 
 def _build_fov_output_paths(base_dir: Path, fov_id: int) -> dict[str, Path]:
@@ -93,70 +89,27 @@ def get_flow_3d_sidecar_filename(fov_id: int, round_id: int) -> str:
     return f"transforms_fov_{fov_id}_round_{round_id}_flow_3d.npy"
 
 
-def get_sample_manifest_path(output_root: Path, sample_id: str) -> Path:
-    return _sample_artifact_path(output_root, sample_id, "manifest.json")
+def get_sample_shared_path(output_root: Path, sample_id: str) -> Path:
+    return output_root / "sample_shared" / f"{_validated_sample_id(sample_id)}.json"
 
 
-def get_sample_normalization_bounds_path(output_root: Path, sample_id: str) -> Path:
-    return _sample_artifact_path(output_root, sample_id, "normalization_bounds.json")
-
-
-def get_sample_input_qc_path(output_root: Path, sample_id: str) -> Path:
-    return _sample_artifact_path(output_root, sample_id, "input_qc.tsv")
-
-
-def get_sample_calibration_run_dir(
-    output_root: Path, sample_id: str, run_id: str
+def get_sample_calibration_invocation_dir(
+    output_root: Path, sample_id: str, invocation_id: str
 ) -> Path:
     return (
         output_root
-        / "sample_calibration_runs"
+        / "sample_calibration_work"
+        / _validated_invocation_id(invocation_id)
         / f"sample_{_validated_sample_id(sample_id)}"
-        / _validated_run_id(run_id)
     )
 
 
 def get_sample_calibration_partial_path(
-    output_root: Path, sample_id: str, run_id: str, shard_id: int
+    output_root: Path, sample_id: str, invocation_id: str, shard_id: int
 ) -> Path:
     if shard_id <= 0:
         raise ValueError("shard_id must be positive")
     return (
-        get_sample_calibration_run_dir(output_root, sample_id, run_id)
-        / "partials"
-        / f"shard_{shard_id:04d}_partial.json"
+        get_sample_calibration_invocation_dir(output_root, sample_id, invocation_id)
+        / f"shard_{shard_id:04d}.npz"
     )
-
-
-def get_sample_calibration_release_manifest_path(
-    output_root: Path, sample_id: str, run_id: str
-) -> Path:
-    return _sample_artifact_path(
-        get_sample_calibration_run_dir(output_root, sample_id, run_id) / "release",
-        sample_id,
-        "manifest.json",
-    )
-
-
-def get_sample_calibration_release_bounds_path(
-    output_root: Path, sample_id: str, run_id: str
-) -> Path:
-    return _sample_artifact_path(
-        get_sample_calibration_run_dir(output_root, sample_id, run_id) / "release",
-        sample_id,
-        "normalization_bounds.json",
-    )
-
-
-def get_sample_calibration_release_qc_path(
-    output_root: Path, sample_id: str, run_id: str
-) -> Path:
-    return _sample_artifact_path(
-        get_sample_calibration_run_dir(output_root, sample_id, run_id) / "release",
-        sample_id,
-        "input_qc.tsv",
-    )
-
-
-def get_sample_calibration_marker_path(output_root: Path, sample_id: str) -> Path:
-    return _sample_artifact_path(output_root, sample_id, "calibration_complete.json")

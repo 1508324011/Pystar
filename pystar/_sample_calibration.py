@@ -7,17 +7,10 @@ from typing import Literal
 
 import numpy as np
 
-from ._sample_artifacts import (
-    INTEGER_HISTOGRAM_LINEAR_ALGORITHM,
-    NormalizationBounds,
-    NormalizationBoundsGroup,
-    NormalizationBoundsGroupKey,
-    SAMPLE_NORMALIZATION_BOUNDS_SCHEMA,
-    SAMPLE_NORMALIZATION_BOUNDS_SCHEMA_VERSION,
-)
 from ._normalization import (
     INTEGER_HISTOGRAM_LENGTHS,
     GroupedIntegerHistogram,
+    GroupedIntegerHistogramBounds,
     IntegerHistogram,
     IntegerHistogramDtype,
     IntegerNormalizationError,
@@ -68,8 +61,12 @@ def normalization_spec(config: ExperimentConfig) -> NormalizationSpec | None:
             "clip_percentile_normalize requires provider='native'"
         )
     params = step.params
-    scope = params.get("scope", "position")
-    if not isinstance(scope, str) or scope not in {"position", "sample"}:
+    scope_value = params.get("scope", "position")
+    if scope_value == "position":
+        scope: Literal["position", "sample"] = "position"
+    elif scope_value == "sample":
+        scope = "sample"
+    else:
         raise NormalizationConfigurationError(
             "normalization scope must be position or sample"
         )
@@ -79,8 +76,13 @@ def normalization_spec(config: ExperimentConfig) -> NormalizationSpec | None:
         raise NormalizationConfigurationError("min_percentile must be numeric")
     if isinstance(max_value, bool) or not isinstance(max_value, (int, float)):
         raise NormalizationConfigurationError("max_percentile must be numeric")
-    min_percentile = float(min_value)
-    max_percentile = float(max_value)
+    try:
+        min_percentile = float(min_value)
+        max_percentile = float(max_value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise NormalizationConfigurationError(
+            "normalization percentiles must be finite numeric values"
+        ) from exc
     if not 0.0 <= min_percentile < max_percentile <= 100.0:
         raise NormalizationConfigurationError(
             "percentiles must satisfy 0 <= min_percentile < max_percentile <= 100"
@@ -101,7 +103,7 @@ def sequencing_volumes(config: ExperimentConfig) -> tuple[tuple[int, int], ...]:
 class HistogramObservation:
     """One raw volume's exact integer histogram for a calibration group."""
 
-    key: NormalizationBoundsGroupKey
+    group_key: tuple[int, int]
     dtype: HistogramDtype
     histogram: np.ndarray
     pixel_count: int
@@ -150,17 +152,17 @@ def calibrate_histograms(
     observations: tuple[HistogramObservation, ...],
     min_percentile: float,
     max_percentile: float,
-) -> NormalizationBounds:
-    """Pool group histograms and construct validated reusable normalization bounds."""
+) -> tuple[GroupedIntegerHistogramBounds, ...]:
+    """Pool group histograms and return validated normalization bounds."""
     try:
         percentile_range = integer_percentile_range(
             min_percentile=min_percentile,
             max_percentile=max_percentile,
         )
-        pooled_bounds = pool_integer_histogram_bounds(
+        return pool_integer_histogram_bounds(
             tuple(
                 GroupedIntegerHistogram(
-                    group_key=(observation.key.round_id, observation.key.channel_id),
+                    group_key=observation.group_key,
                     histogram=IntegerHistogram(
                         dtype=observation.dtype,
                         bins=observation.histogram,
@@ -173,27 +175,3 @@ def calibrate_histograms(
         )
     except IntegerNormalizationError as exc:
         raise HistogramCalibrationError(exc.reason) from exc
-
-    groups: list[NormalizationBoundsGroup] = []
-    for bound in pooled_bounds:
-        try:
-            groups.append(
-                NormalizationBoundsGroup(
-                    key=NormalizationBoundsGroupKey(
-                        round_id=bound.group_key[0],
-                        channel_id=bound.group_key[1],
-                    ),
-                    dtype=bound.dtype,
-                    lower=bound.lower,
-                    upper=bound.upper,
-                    pixel_count=bound.pixel_count,
-                )
-            )
-        except ValueError as exc:
-            raise HistogramCalibrationError(str(exc)) from exc
-    return NormalizationBounds(
-        schema_name=SAMPLE_NORMALIZATION_BOUNDS_SCHEMA,
-        schema_version=SAMPLE_NORMALIZATION_BOUNDS_SCHEMA_VERSION,
-        algorithm=INTEGER_HISTOGRAM_LINEAR_ALGORITHM,
-        groups=tuple(groups),
-    )

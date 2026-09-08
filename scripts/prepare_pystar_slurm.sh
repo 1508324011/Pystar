@@ -103,6 +103,30 @@ submit_job() {
     printf '%s' "$job_id"
 }
 
+submit_sample_cleanup_job() {
+    local sample_id="$1"
+    local dependency="$2"
+    local cleanup_command=""
+    cleanup_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py cleanup$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID")"
+    submit_job "sample calibration cleanup" --dependency="$dependency" << EOF
+#!/bin/bash
+#SBATCH -J pystar_calib_clean
+#SBATCH -o logs/pystar/%x.%j.out
+#SBATCH -e logs/pystar/%x.%j.err
+#SBATCH -p C64M512G
+#SBATCH --qos=normal
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=1
+#SBATCH --time=01:00:00
+#SBATCH --no-requeue
+#SBATCH --export=ALL
+
+cd $(printf '%q' "$REPO_ROOT")
+${cleanup_command}
+EOF
+}
+
 cd "$REPO_ROOT"
 mkdir -p logs/pystar
 MATLAB_PARALLEL_INFO=$("${PIXIRUN[@]}" python - "$CONFIG_FILE" <<'PY'
@@ -202,7 +226,6 @@ echo "Preflighting shared codebook debug CSV..."
 "${PIXIRUN[@]}" python scripts/preflight_codebook.py --config "$CONFIG_FILE"
 
 REDUCER_JOB_IDS=()
-CALIBRATION_JOB_IDS=()
 for index in "${!SAMPLE_IDS[@]}"; do
     sample_id="${SAMPLE_IDS[$index]}"
     shard_count="${SAMPLE_SHARD_COUNTS[$index]}"
@@ -232,6 +255,13 @@ EOF
         exit 1
     fi
     echo "CALIBRATION_JOB_ID[$sample_id]=$calibration_job_id"
+    if ! cleanup_job_id=$(submit_sample_cleanup_job "$sample_id" "afternotok:${calibration_job_id}"); then
+        if fallback_cleanup_job_id=$(submit_sample_cleanup_job "$sample_id" "afterany:${calibration_job_id}"); then
+            echo "FALLBACK_CLEANUP_JOB_ID[$sample_id]=$fallback_cleanup_job_id"
+        fi
+        exit 1
+    fi
+    echo "CLEANUP_JOB_ID[$sample_id]=$cleanup_job_id"
     reduce_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py reduce$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID" --positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD")"
     if ! reducer_job_id=$(submit_job "sample calibration reducer" --dependency="afterok:${calibration_job_id}" << EOF
 #!/bin/bash
@@ -254,11 +284,13 @@ export OPENBLAS_NUM_THREADS=1
 ${reduce_command}
 EOF
 ); then
+        if fallback_cleanup_job_id=$(submit_sample_cleanup_job "$sample_id" "afterany:${calibration_job_id}"); then
+            echo "FALLBACK_CLEANUP_JOB_ID[$sample_id]=$fallback_cleanup_job_id"
+        fi
         exit 1
     fi
     echo "REDUCER_JOB_ID[$sample_id]=$reducer_job_id"
     REDUCER_JOB_IDS+=("$reducer_job_id")
-    CALIBRATION_JOB_IDS+=("$calibration_job_id")
 done
 
 WORKER_DEPENDENCY="afterok:${SLURM_JOB_ID}"
@@ -295,32 +327,3 @@ EOF
     exit 1
 fi
 echo "WORKER_JOB_ID=$WORKER_JOB_ID"
-
-if [ "$PLAN_SCOPE" = "sample" ]; then
-    for index in "${!SAMPLE_IDS[@]}"; do
-        sample_id="${SAMPLE_IDS[$index]}"
-        calibration_job_id="${CALIBRATION_JOB_IDS[$index]}"
-        cleanup_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py cleanup$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID")"
-        if ! cleanup_job_id=$(submit_job "sample calibration cleanup" --dependency="afternotok:${calibration_job_id}" << EOF
-#!/bin/bash
-#SBATCH -J pystar_calib_clean
-#SBATCH -o logs/pystar/%x.%j.out
-#SBATCH -e logs/pystar/%x.%j.err
-#SBATCH -p C64M512G
-#SBATCH --qos=normal
-#SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=1
-#SBATCH --time=01:00:00
-#SBATCH --no-requeue
-#SBATCH --export=ALL
-
-cd $(printf '%q' "$REPO_ROOT")
-${cleanup_command}
-EOF
-); then
-            exit 1
-        fi
-        echo "CLEANUP_JOB_ID[$sample_id]=$cleanup_job_id"
-    done
-fi

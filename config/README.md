@@ -42,23 +42,24 @@ dataset:
 并根据 `clip_percentile_normalize` 配置选择 preparation mode：
 
 - 未配置 `clip_percentile_normalize`：只返回任务，不构造 `ImageLoader`、不展开 glob、
-  不读 TIFF，并删除所选 sample 的旧 manifest/QC/bounds。
-- `scope: position`：只写 worker-facing 的 deferred path-only manifest；preflight
-  不写 QC/bounds，并删除所选 sample 的旧 QC/bounds。
-- `scope: sample`：检查 raw TIFF，写 exact manifest、input QC 和 sample bounds。
+  不读 TIFF，也不写 sample state。
+- `scope: position`：不写 sample state；worker 会在处理当前 Position 时解析 raw 路径并
+  计算该 Position 的 bounds。
+- `scope: sample`：检查 raw TIFF，并写入 current `sample_shared/<sample_id>.json`。
 
 ```bash
 python scripts/preflight_samples.py --config my_config.yaml
 python scripts/preflight_samples.py --config my_config.yaml --sample sample_a
 ```
 
-`--sample` 同时限制 preflight 和 worker 的任务索引；cheap mode 只清理该 sample 的旧
-artifacts，不会删除其他 sample。sample normalization bounds 默认复用；输入或
-percentiles 改变后使用 `--recalibrate`，它会在验证通过后替换旧 bounds。直接执行上述
-命令时 preflight 在当前主机运行；`scripts/run_pystar.sh` 则只在登录节点提交
-preparation/controller 作业，由该计算节点作业执行 preflight 和 codebook preflight，
-再以 `afterok` 依赖提交 worker array。这样需要 raw TIFF 扫描的 sample-scope preflight
-不会在登录节点运行。
+`--sample` 同时限制 preflight 和 worker 的任务索引。未配置 sample-scope normalization
+时，preflight 只解析任务，不读取 raw TIFF，也不写 sample shared state。配置
+`scope: sample` 时，preflight 会重新生成所选 sample 的 current `sample_shared` JSON。
+直接执行上述命令时 preflight 在当前主机运行；`scripts/run_pystar.sh` 则只在登录节点
+提交 preparation/controller 作业，由该计算节点作业解析 calibration plan、执行 codebook
+preflight，并在 `scope: sample` 时提交 sample calibration shard/reducer jobs，成功发布
+current `sample_shared` 后再以 `afterok` 依赖提交 worker array。这样需要 raw TIFF 扫描的
+sample-scope calibration 不会在登录节点运行。
 
 ## `codebook`
 

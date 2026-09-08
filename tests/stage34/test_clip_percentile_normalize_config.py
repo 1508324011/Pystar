@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from pystar._sample_artifacts import INTEGER_HISTOGRAM_LINEAR_ALGORITHM
 from pystar.infrastructure import (
     SUPPORTED_MATLAB_PREPROCESSING_METHODS,
     SUPPORTED_NATIVE_PREPROCESSING_METHODS,
@@ -22,7 +21,7 @@ def _unified_step(
     scope: str = "position",
     min_percentile: float = 0.0,
     max_percentile: float = 100.0,
-    provider: str = "native",
+    provider: Literal["native", "matlab"] = "native",
     extra_params: dict[str, Any] | None = None,
 ) -> PreprocessingStep:
     params: dict[str, Any] = {
@@ -63,11 +62,10 @@ def test_legacy_min_max_normalize_keeps_affine_and_constant_behavior() -> None:
     np.testing.assert_array_equal(constant_result, np.zeros_like(constant))
 
 
-def test_unified_method_is_general_native_only_and_freezes_algorithm_label() -> None:
+def test_unified_method_is_general_and_native_only() -> None:
     assert "clip_percentile_normalize" in SUPPORTED_PREPROCESSING_METHODS
     assert "clip_percentile_normalize" in SUPPORTED_NATIVE_PREPROCESSING_METHODS
     assert "clip_percentile_normalize" not in SUPPORTED_MATLAB_PREPROCESSING_METHODS
-    assert INTEGER_HISTOGRAM_LINEAR_ALGORITHM == "integer_histogram_linear_v1"
 
 
 @pytest.mark.parametrize("scope", ("position", "sample"))

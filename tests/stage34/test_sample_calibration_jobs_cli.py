@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 from preflight_cli_helpers import (
     PROJECT_ROOT,
     build_fixture,
@@ -90,17 +92,29 @@ def test_sample_plan_emits_current_records_without_action_column(
     ]
 
 
-def test_plan_rejects_removed_recalibrate_flag(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "removed_args",
+    (("--recalibrate",), ("--run-id", "legacy-run")),
+)
+def test_plan_rejects_removed_options(
+    tmp_path: Path,
+    removed_args: tuple[str, ...],
+) -> None:
     fixture = build_fixture(tmp_path)
 
-    result = _plan(fixture.config_path, "--recalibrate")
+    result = _plan(fixture.config_path, *removed_args)
 
     assert result.returncode != 0
 
 
 def test_cleanup_removes_invocation_workspace(tmp_path: Path) -> None:
     fixture = build_fixture(tmp_path)
-    workspace = fixture.output_root / "sample_calibration_work" / "cli-invocation" / "sample_sample_a"
+    workspace = (
+        fixture.output_root
+        / "sample_calibration_work"
+        / "cli-invocation"
+        / "sample_sample_a"
+    )
     workspace.mkdir(parents=True)
     (workspace / "partial.npz").write_bytes(b"partial")
 

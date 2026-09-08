@@ -60,19 +60,6 @@ def test_selected_sample_task_id_uses_sample_local_position_order(
     assert recorder.stages == [(stage, 10) for stage in EXPECTED_STAGE_ORDER]
 
 
-def test_worker_rejects_removed_recalibrate_flag(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    config = cfg(tmp_path)
-    recorder = install_worker_fakes(monkeypatch, config)
-
-    exit_code = run_main(monkeypatch, ["--recalibrate", "--task_id", "1"])
-
-    assert exit_code != 0
-    assert recorder.stages == []
-
-
 @pytest.mark.parametrize(
     "worker_args",
     (

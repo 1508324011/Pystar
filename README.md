@@ -131,13 +131,11 @@ pixi run --manifest-path env/pixi.toml -e pystar \
 所选任务，并根据 `clip_percentile_normalize` 配置进入三种 preparation mode：
 
 - 未配置 `clip_percentile_normalize`：只返回调度任务，不构造 `ImageLoader`，不展开 glob，
-  不读取 TIFF，也不保留所选 sample 的旧 manifest/QC/bounds。
-- `scope: position`：只写 `sample_<sample_id>_manifest.json`，其中 raw 路径是
-  worker 延迟解析的 `deferred_path` 声明；preflight 不写 QC/bounds，也会移除所选 sample
-  旧的 QC/bounds。
-- `scope: sample`：preflight 会解析 exact raw path、读取 TIFF、写入
-  `sample_<sample_id>_manifest.json`、`sample_<sample_id>_input_qc.tsv` 和
-  `sample_<sample_id>_normalization_bounds.json`。
+  不读取 TIFF，也不写 sample state。
+- `scope: position`：不写 sample state；worker 会在处理当前 Position 时解析 raw 路径并
+  计算该 Position 的 bounds。
+- `scope: sample`：preflight 会解析 exact raw path、读取 TIFF，并写入 current
+  `sample_shared/<sample_id>.json`。
 
 完整配置的 preflight：
 
@@ -155,12 +153,10 @@ pixi run --manifest-path env/pixi.toml -e pystar \
   --sample sample_a
 ```
 
-`--sample` 会把 preflight 和后续 `task_id` 的范围限制为该 sample；cheap mode 只清理
-该 sample 的旧 artifacts，不会删除其他 sample。对已有的 sample normalization bounds，
-默认会复用已验证 artifact；只有确认原始输入或 percentiles 已改变时才加
-`--recalibrate`，它会在验证通过后替换该 sample 的 bounds。preflight 失败时会返回
-非零状态；`scripts/run_pystar.sh` 的 compute-side preparation/controller 作业会在该处
-失败，并且不会提交 worker array。
+`--sample` 会把 preflight 和后续 `task_id` 的范围限制为该 sample。未配置 sample-scope
+normalization 时，preflight 只解析任务，不读取 raw TIFF，也不写 sample shared state。
+配置 `scope: sample` 时，preflight 会重新生成所选 sample 的 current `sample_shared` JSON；
+失败时返回非零状态。
 
 启用 `clip_percentile_normalize` 时，raw TIFF 只接受 `uint8` 或 `uint16`，不接受
 float dtype。该步骤必须是 `pipeline.preprocessing.sequence` 的第一步，并且只能使用
@@ -270,16 +266,18 @@ decoder.decode_fov(fov_id)
 bash scripts/run_pystar.sh my_config.yaml
 ```
 
-提交单个 sample，并在 preflight 后重新生成该 sample 的 normalization bounds：
+只提交一个命名 sample：
 
 ```bash
-bash scripts/run_pystar.sh my_config.yaml --sample sample_a --recalibrate
+bash scripts/run_pystar.sh my_config.yaml --sample sample_a
 ```
 
-登录节点只提交一个 preparation/controller 作业。它在计算节点中执行 sample preflight 和
-codebook preflight；成功后根据 preflight 的 `tasks=N` 动态提交受 `afterok` 依赖保护的
-`scripts/batch_pystar.py` worker array。逻辑 round/channel 排序已经在每个 worker 内完成，
-不会在登录节点读取 raw TIFF。
+登录节点只提交一个 preparation/controller 作业。它在计算节点中解析 sample calibration
+plan，并执行 codebook preflight。`scope: sample` 时，controller 会先提交受 `afterok`
+依赖保护的 per-sample calibration shard array 和 reducer，reducer 成功发布 current
+`sample_shared` JSON 后再提交 `scripts/batch_pystar.py` worker array。`scope: none` 或
+`scope: position` 时不会提交 calibration jobs，而是直接提交 worker array。逻辑
+round/channel 排序已经在每个 worker 内完成，不会在登录节点读取 raw TIFF。
 
 准备作业和 worker array 都使用 `env/pixi.toml` 环境。这是当前发布仓库布局下的集群批处理入口。
 

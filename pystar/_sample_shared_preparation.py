@@ -8,9 +8,8 @@ from pathlib import Path
 from ._io_image_loader import ImageLoader as _ImageLoader
 from ._io_image_loader import tifffile as _tifffile
 from ._io_paths import get_sample_shared_path
+from ._normalization import GroupedIntegerHistogramBounds
 from ._sample_artifacts import (
-    NormalizationBoundsGroup,
-    NormalizationBoundsGroupKey,
     SAMPLE_SHARED_SCHEMA,
     SAMPLE_SHARED_SCHEMA_VERSION,
     SampleSharedArtifact,
@@ -95,7 +94,7 @@ def _prepare_sample_shared_artifact(
         bounds = calibrate_histograms(
             observations, normalizer.min_percentile, normalizer.max_percentile
         )
-        artifact = _shared_artifact_from_sources(sources, bounds.groups)
+        artifact = _shared_artifact_from_sources(sources, bounds)
     except SamplePreflightError:
         raise
     except (FileNotFoundError, ValueError, HistogramCalibrationError) as exc:
@@ -150,9 +149,7 @@ def _read_histogram_observations(
             ) from exc
         observations.append(
             HistogramObservation(
-                key=NormalizationBoundsGroupKey(
-                    round_id=volume.round_id, channel_id=volume.channel_id
-                ),
+                group_key=(volume.round_id, volume.channel_id),
                 dtype=dtype,
                 histogram=histogram,
                 pixel_count=pixel_count,
@@ -164,10 +161,10 @@ def _read_histogram_observations(
 
 def _shared_artifact_from_sources(
     sources: SampleSourceSet,
-    groups: tuple[NormalizationBoundsGroup, ...],
+    groups: tuple[GroupedIntegerHistogramBounds, ...],
 ) -> SampleSharedArtifact:
-    group_by_key: dict[tuple[int, int], NormalizationBoundsGroup] = {
-        (int(group.key.round_id), int(group.key.channel_id)): group for group in groups
+    group_by_key: dict[tuple[int, int], GroupedIntegerHistogramBounds] = {
+        group.group_key: group for group in groups
     }
     positions: list[SampleSharedPosition] = []
     for position_id in tuple(
@@ -185,7 +182,7 @@ def _shared_artifact_from_sources(
             )
         )
     return SampleSharedArtifact(
-        schema_name=SAMPLE_SHARED_SCHEMA,
+        schema=SAMPLE_SHARED_SCHEMA,
         schema_version=SAMPLE_SHARED_SCHEMA_VERSION,
         sample_id=sources.sample_id,
         positions=tuple(positions),
@@ -194,7 +191,7 @@ def _shared_artifact_from_sources(
 
 def _shared_volume(
     volume: SampleSourceVolume,
-    group_by_key: dict[tuple[int, int], NormalizationBoundsGroup],
+    group_by_key: dict[tuple[int, int], GroupedIntegerHistogramBounds],
 ) -> SampleSharedVolume:
     group = group_by_key[(volume.round_id, volume.channel_id)]
     return SampleSharedVolume(

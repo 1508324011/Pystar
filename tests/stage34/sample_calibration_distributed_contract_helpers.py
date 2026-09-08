@@ -8,6 +8,7 @@ from typing import Final, TypeAlias
 
 import numpy as np
 
+from pystar._sample_calibration import NormalizationSpec, normalization_spec
 from pystar._sample_calibration_plan import (
     SampleCalibrationPlan,
     SampleCalibrationShard,
@@ -85,6 +86,13 @@ def sample_plan(
     )
 
 
+def sample_normalization_spec(cfg: SimpleNamespace) -> NormalizationSpec:
+    spec = normalization_spec(cfg)
+    assert spec is not None
+    assert spec.scope == "sample"
+    return spec
+
+
 def shards_for_positions(
     position_ids: tuple[int, ...], *, positions_per_shard: int
 ) -> tuple[SampleCalibrationShard, ...]:
@@ -142,16 +150,6 @@ def expected_partial_path(
     shard: SampleCalibrationShard,
 ) -> Path:
     return invocation_workspace(output_root) / f"shard_{shard.shard_id:04d}.npz"
-
-
-def external_legacy_partial_dir(output_root: Path) -> Path:
-    return (
-        output_root
-        / "sample_calibration_runs"
-        / f"sample_{SAMPLE_ID}"
-        / INVOCATION_ID
-        / "partials"
-    )
 
 
 def assert_only_shared_json(output_root: Path, sample_id: str = SAMPLE_ID) -> None:

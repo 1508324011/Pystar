@@ -104,16 +104,16 @@ def test_preparation_schedules_sample_calibration_before_worker_array(
     argvs = _sbatch_lines(fixture)
     assert len(argvs) == 5
     assert "--dependency=afterok:81001" in argvs[1]
-    assert "--dependency=afterok:81002" in argvs[2]
-    assert "--dependency=afterok:81001:81003" in argvs[3]
+    assert "--dependency=afternotok:81002" in argvs[2]
+    assert "--dependency=afterok:81002" in argvs[3]
+    assert "--dependency=afterok:81001:81004" in argvs[4]
     assert "--sample sample_b" in _submission(fixture, 2)
+    assert "#SBATCH -J pystar_calib_clean" in _submission(fixture, 3)
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 3)
     assert "--sample sample_b" in _submission(fixture, 3)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 3)
     assert "--sample sample_b" in _submission(fixture, 4)
-    assert "--recalibrate" not in _submission(fixture, 4)
-    assert "#SBATCH -J pystar_calib_clean" in _submission(fixture, 5)
-    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 5)
     assert "--sample sample_b" in _submission(fixture, 5)
-    assert "--invocation-id slurm-81001" in _submission(fixture, 5)
 
 
 def test_preparation_stops_before_worker_submission_when_sample_plan_fails(
@@ -134,6 +134,7 @@ def test_launcher_rejects_removed_recalibrate_flag(tmp_path: Path) -> None:
     fixture = build_launcher_fixture(tmp_path)
 
     result = run_launcher(fixture, "--recalibrate", plan_output=PLAN_NONE)
+
     assert result.returncode != 0
 
 
