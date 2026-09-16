@@ -203,7 +203,8 @@ providers:
 
     # 可选共享 MATLAB Engine session（批处理路径使用）。
     # enabled=false 保持旧的每个 MATLAB backend 自管 Engine 生命周期；如果要减少多 stage 冷启动，改成 true。
-    # name=null 时 PyStar 生成 pystar_{config_stem}_{config_hash8}_{run_id}，Slurm array worker 会带 job/task id，普通进程带 pid。
+    # name=null 时 PyStar 生成 pystar_{config_stem}_{run_id}。
+    # Slurm array worker 带 job/task id，普通进程带 pid。
     # 共享 session 只连接确定名称，并在健康检查/sentinel 身份不匹配时直接失败，不会静默改连其它 session 或回退 native。
     shared_session:
       enabled: false
@@ -326,7 +327,6 @@ pipeline:
         provider: "matlab"
         params:
           radius: 6
-          downsample_factor: 0.25
 
   # ------------------------------------------
   # Stage 1: Registration (MATLAB-backed)

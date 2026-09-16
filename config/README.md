@@ -79,7 +79,7 @@ MATLAB provider 不做静默 fallback：MATLAB runtime、MATLAB Engine、entrypo
 `providers.matlab.shared_session` 是可选的 MATLAB Engine 复用配置，当前由 `scripts/batch_pystar.py` 使用：
 
 - `enabled`：默认 `false`，保持旧的每个 MATLAB backend 自管 Engine 生命周期。设为 `true` 后，批处理会创建一个显式共享 owner，并把同一个 owner 注入 preprocessing、registration、spot finding 和 extraction。
-- `name`：可填具体共享 session 名；为 `null` 时自动生成 `pystar_{config_stem}_{config_hash8}_{run_id}`。Slurm array 任务使用 `slurm_{SLURM_JOB_ID}_{SLURM_ARRAY_TASK_ID}` 作为 `run_id`，普通进程使用 `pid_{os.getpid()}`，避免同一 YAML 的并行 worker 误连同一个 MATLAB session。
+- `name`：可填具体共享 session 名；为 `null` 时自动生成 `pystar_{config_stem}_{run_id}`。Slurm array 任务使用 `slurm_{SLURM_JOB_ID}_{SLURM_ARRAY_TASK_ID}` 作为 `run_id`，普通进程使用 `pid_{os.getpid()}`，避免同一 YAML 的并行 worker 误连同一个 MATLAB session。
 - `lifetime`：`run` 或 `fov`，默认 `run`。当前批处理 worker 一次处理一个 FOV，因此两者都在该 worker 边界释放 PyStar-owned session；`fov` 保留给隔离/调试。
 - `health_check_timeout_s`：共享 session attach/start 后的健康检查超时。
 
@@ -93,7 +93,12 @@ MATLAB provider 不做静默 fallback：MATLAB runtime、MATLAB Engine、entrypo
 
 ### `pipeline.preprocessing`
 
-`sequence` 按顺序执行预处理步骤：
+`sequence` 按顺序执行预处理步骤。每种方法只接受其支持的参数名与合法值，
+拼写错误（如把 Gaussian 的 `sigma` 写为 `sigam`）会在配置加载时失败，不会静默采用默认值。
+Native 形态学参数为 `radius`、`downsample_factor`、`workers`；MATLAB 形态学参数为
+`radius`、`height`，省略时使用 MATLAB morphology 配置。
+
+支持的步骤：
 
 - `none`：占位步骤，保持原始输入进入统一步骤链。
 - `min_max_normalize`：强度归一化。
@@ -145,7 +150,10 @@ Transform manifest 使用 `numpy.load(..., allow_pickle=True)` 读取 Python-obj
 
 - `algorithm: peak_local_max`：当前推荐的 native spot finding 算法入口。
 - `provider: native`：默认走纯 Python spot finding。
-- `reference_round: 1`：spot finding 的参考 round。
+- `reference_round: 1`：用于检测的 round，可以与 `registration.reference_round` 不同。
+  不同时先把该轮次 clean 图像变换到配准参考网格，再送入 native 或 MATLAB 寻点器；
+  最终 CSV 中的 `z, y, x` 始终处于配准参考坐标系。插值会改变峰值，整数图像重采样后
+  裁剪、取整回原 dtype，以保留相对阈值的强度尺度。局部范围只在覆盖区域内检测。
 - `method: max_intensity`：按最大强度聚合候选点。
 - `peak_local_max.threshold_rel: 0.1`：当前参考阈值，与 MATLAB/STATE max3d 的 `intensity_threshold=0.1` 对齐。
 - `peak_local_max.min_distance: 2` 和 `exclude_border: true`：spot finding 的默认空间参数，通常先保持示例值。

@@ -1,13 +1,21 @@
-import hashlib
 import math
 import re
-import yaml
 from collections.abc import Sequence
 from numbers import Integral
 from pathlib import Path
-from typing import List, Dict, Union, Any, Optional, Literal, Tuple
-from pydantic import BaseModel, model_validator, Field, ValidationError, ConfigDict, StrictInt
+from typing import Any, Literal
 
+import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    ValidationError,
+    model_validator,
+)
+
+from ._preprocessing_parameters import MATLAB_PARAMETER_MODELS, PARAMETER_MODELS
 
 REQUIRED_PIPELINE_RELEASE_FIELDS = (
     "scope_mode",
@@ -52,33 +60,37 @@ class PositionRangeConfig(BaseModel):
     start: StrictInt = Field(gt=0)
     end: StrictInt = Field(gt=0)
 
-    @model_validator(mode='after')
-    def validate_range(self) -> 'PositionRangeConfig':
+    @model_validator(mode="after")
+    def validate_range(self) -> "PositionRangeConfig":
         if self.end < self.start:
             raise ValueError(
                 f"position range start {self.start} must be less than or equal to end {self.end}"
             )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-PositionDeclaration = Union[StrictInt, PositionRangeConfig]
+PositionDeclaration = StrictInt | PositionRangeConfig
 
 
 class SampleConfig(BaseModel):
-    positions: List[PositionDeclaration]
+    positions: list[PositionDeclaration]
 
-    @model_validator(mode='after')
-    def validate_positions(self) -> 'SampleConfig':
+    @model_validator(mode="after")
+    def validate_positions(self) -> "SampleConfig":
         if not self.positions:
-            raise ValueError("sample positions must contain at least one numeric position")
+            raise ValueError(
+                "sample positions must contain at least one numeric position"
+            )
         for position in _expand_position_declarations(self.positions):
             if position <= 0:
-                raise ValueError(f"sample position {position} must be a positive integer")
+                raise ValueError(
+                    f"sample position {position} must be a positive integer"
+                )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class SampleTask(BaseModel):
@@ -89,11 +101,13 @@ class SampleTask(BaseModel):
     def fov_id(self) -> int:
         return self.position_id
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-def _expand_position_declarations(positions: Sequence[PositionDeclaration]) -> List[int]:
-    expanded: List[int] = []
+def _expand_position_declarations(
+    positions: Sequence[PositionDeclaration],
+) -> list[int]:
+    expanded: list[int] = []
     for position in positions:
         if isinstance(position, PositionRangeConfig):
             expanded.extend(range(position.start, position.end + 1))
@@ -109,7 +123,9 @@ def _is_path_safe_sample_id(sample_id: str) -> bool:
         return False
     return SAMPLE_ID_PATTERN.fullmatch(sample_id) is not None
 
+
 # --- Pydantic Models (数据校验) ---
+
 
 class DatasetConfig(BaseModel):
     """Raw image input contract for one experiment.
@@ -126,34 +142,40 @@ class DatasetConfig(BaseModel):
     filename_pattern: str
     pixel_size_xy_nm: float
     pixel_size_z_nm: float
-    dimensions: Dict[str, int]
-    io_chunk_size: Dict[str, int]
-    
-    samples: Dict[str, SampleConfig]
-    
-    # Explicit structure
-    round_structure: Dict[int, List[int]]
-    channel_roles: Dict[int, str]
+    dimensions: dict[str, int]
+    io_chunk_size: dict[str, int]
 
-    @model_validator(mode='before')
+    samples: dict[str, SampleConfig]
+
+    # Explicit structure
+    round_structure: dict[int, list[int]]
+    channel_roles: dict[int, str]
+
+    @model_validator(mode="before")
     @classmethod
     def reject_removed_fov_fields(cls, data: Any) -> Any:
         if isinstance(data, dict):
             if "fov_list" in data:
-                raise ValueError("dataset.fov_list has been removed; use dataset.samples")
+                raise ValueError(
+                    "dataset.fov_list has been removed; use dataset.samples"
+                )
             if "parsed_fovs" in data:
-                raise ValueError("dataset.parsed_fovs is internal scheduler state and cannot be configured")
+                raise ValueError(
+                    "dataset.parsed_fovs is internal scheduler state and cannot be configured"
+                )
         return data
 
-    @model_validator(mode='after')
-    def validate_samples(self) -> 'DatasetConfig':
+    @model_validator(mode="after")
+    def validate_samples(self) -> "DatasetConfig":
         if not self.samples:
             raise ValueError("dataset.samples must contain at least one sample")
 
-        seen_positions: Dict[int, str] = {}
+        seen_positions: dict[int, str] = {}
         for sample_id, sample in self.samples.items():
             if not _is_path_safe_sample_id(sample_id):
-                raise ValueError(f"dataset.samples sample_id {sample_id!r} is not path-safe")
+                raise ValueError(
+                    f"dataset.samples sample_id {sample_id!r} is not path-safe"
+                )
             for position_id in _expand_position_declarations(sample.positions):
                 previous_sample = seen_positions.get(position_id)
                 if previous_sample is not None:
@@ -165,7 +187,7 @@ class DatasetConfig(BaseModel):
         return self
 
     @property
-    def sample_tasks(self) -> List[SampleTask]:
+    def sample_tasks(self) -> list[SampleTask]:
         return [
             SampleTask(sample_id=sample_id, position_id=position_id)
             for sample_id, sample in self.samples.items()
@@ -173,10 +195,10 @@ class DatasetConfig(BaseModel):
         ]
 
     @property
-    def parsed_fovs(self) -> List[int]:
+    def parsed_fovs(self) -> list[int]:
         return [task.fov_id for task in self.sample_tasks]
 
-    def tasks_for_sample(self, sample_id: str) -> List[SampleTask]:
+    def tasks_for_sample(self, sample_id: str) -> list[SampleTask]:
         sample = self.samples.get(sample_id)
         if sample is None:
             raise KeyError(f"Unknown sample_id {sample_id!r}")
@@ -185,7 +207,8 @@ class DatasetConfig(BaseModel):
             for position_id in _expand_position_declarations(sample.positions)
         ]
 
-    model_config = ConfigDict(extra='forbid')
+    model_config = ConfigDict(extra="forbid")
+
 
 class BlueprintSegment(BaseModel):
     """One logical barcode segment in the codebook topology.
@@ -198,13 +221,14 @@ class BlueprintSegment(BaseModel):
     """
 
     id: str
-    rounds: List[int]       # 物理轮次，如 [1, 2, 3, 4, 5]
-    csv_slice: List[int]    # CSV 里的切片 [Start, End] (1-based physical index recommended for config, logic handles conversion)
-    anchor_base: Optional[List[str]] = None   # 每个 segment 的 anchor bases
-    encoding_table: str     # 使用哪张表
-    
-    
-    
+    rounds: list[int]  # 物理轮次，如 [1, 2, 3, 4, 5]
+    csv_slice: list[
+        int
+    ]  # CSV 里的切片 [Start, End] (1-based physical index recommended for config, logic handles conversion)
+    anchor_base: list[str] | None = None  # 每个 segment 的 anchor bases
+    encoding_table: str  # 使用哪张表
+
+
 class TopologyConfig(BaseModel):
     """Barcode assembly blueprint shared by codebook compilation and decoding.
 
@@ -215,9 +239,10 @@ class TopologyConfig(BaseModel):
     opposite to imaging order.
     """
 
-    func: str = "none" # "reverse_string" etc.
-    structure: List[BlueprintSegment]
-    physical_order: List[str] # 决定最终 barcode 拼接的顺序
+    func: str = "none"  # "reverse_string" etc.
+    structure: list[BlueprintSegment]
+    physical_order: list[str]  # 决定最终 barcode 拼接的顺序
+
 
 class CodebookConfig(BaseModel):
     """Codebook and color-encoding configuration.
@@ -230,14 +255,14 @@ class CodebookConfig(BaseModel):
 
     gene_list: Path
     channel_base_index: int  # 用户填 0 或 1
-    encoding_tables: Dict[str, Dict[str, int]]
+    encoding_tables: dict[str, dict[str, int]]
     topology: TopologyConfig
 
     # 禁止在实例初始化后修改数据，强制不可变
-    model_config = ConfigDict(frozen=True) 
+    model_config = ConfigDict(frozen=True)
 
     @property
-    def normalized_encoding_map(self) -> Dict[str, Dict[str, int]]:
+    def normalized_encoding_map(self) -> dict[str, dict[str, int]]:
         """Runtime 转换，不污染 Config 状态"""
         base = self.channel_base_index
         if base == 0:
@@ -247,6 +272,7 @@ class CodebookConfig(BaseModel):
             for table_name, mapping in self.encoding_tables.items()
         }
 
+
 class PreprocessingStep(BaseModel):
     """
     定义流水线中的单一步骤。
@@ -254,14 +280,15 @@ class PreprocessingStep(BaseModel):
       - method: "median_filter"
         params: {kernel_size: 3}
     """
+
     method: str
     provider: Literal["native", "matlab"] = "native"
     # 允许 params 为空，默认为空字典。
     # params 里的值可能是 int, float, str，所以用 Any
-    params: Dict[str, Any] = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
 
-    @model_validator(mode='after')
-    def validate_method_provider_pair(self) -> 'PreprocessingStep':
+    @model_validator(mode="after")
+    def validate_method_provider_pair(self) -> "PreprocessingStep":
         if self.method not in SUPPORTED_PREPROCESSING_METHODS:
             raise ValueError(
                 f"Unsupported preprocessing method: {self.method!r}. "
@@ -274,12 +301,18 @@ class PreprocessingStep(BaseModel):
                 f"Supported providers: {sorted(SUPPORTED_PREPROCESSING_PROVIDERS)}"
             )
 
-        if self.provider == "native" and self.method not in SUPPORTED_NATIVE_PREPROCESSING_METHODS:
+        if (
+            self.provider == "native"
+            and self.method not in SUPPORTED_NATIVE_PREPROCESSING_METHODS
+        ):
             raise ValueError(
                 f"Preprocessing method {self.method!r} is not supported by provider='native'"
             )
 
-        if self.provider == "matlab" and self.method not in SUPPORTED_MATLAB_PREPROCESSING_METHODS:
+        if (
+            self.provider == "matlab"
+            and self.method not in SUPPORTED_MATLAB_PREPROCESSING_METHODS
+        ):
             raise ValueError(
                 f"Preprocessing method {self.method!r} is not supported by provider='matlab'. "
                 f"Supported MATLAB methods: {sorted(SUPPORTED_MATLAB_PREPROCESSING_METHODS)}"
@@ -321,9 +354,18 @@ class PreprocessingStep(BaseModel):
                     "0 <= min_percentile < max_percentile <= 100"
                 )
 
+        else:
+            models = (
+                MATLAB_PARAMETER_MODELS
+                if self.provider == "matlab"
+                else PARAMETER_MODELS
+            )
+            models[self.method].model_validate(self.params)
+
         return self
-    
-    model_config = ConfigDict(frozen=True)
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
 
 class PreprocessingConfig(BaseModel):
     """
@@ -333,11 +375,12 @@ class PreprocessingConfig(BaseModel):
       save_path: "clean_data"
       sequence: [...]
     """
+
     enable: bool = True
-    
+
     # 这里是关键：我们强制要求 sequence 是一个 PreprocessingStep 的列表
     # Pydantic 会自动遍历列表，验证每一项都符合结构
-    sequence: List[PreprocessingStep] = Field(default_factory=list)
+    sequence: list[PreprocessingStep] = Field(default_factory=list)
 
     # Native provider FOV-volume scheduler.  The default keeps the historical
     # serial round/channel loop.  Values greater than one opt into bounded
@@ -345,7 +388,7 @@ class PreprocessingConfig(BaseModel):
     # references have already been materialized.
     native_volume_workers: int = 1
 
-    @model_validator(mode='before')
+    @model_validator(mode="before")
     @classmethod
     def reject_invalid_native_volume_workers(cls, data: Any) -> Any:
         if isinstance(data, dict):
@@ -356,14 +399,19 @@ class PreprocessingConfig(BaseModel):
                 )
         return data
 
-    @model_validator(mode='after')
-    def validate_native_volume_workers(self) -> 'PreprocessingConfig':
-        if isinstance(self.native_volume_workers, bool) or int(self.native_volume_workers) <= 0:
-            raise ValueError("pipeline.preprocessing.native_volume_workers must be a positive integer")
+    @model_validator(mode="after")
+    def validate_native_volume_workers(self) -> "PreprocessingConfig":
+        if (
+            isinstance(self.native_volume_workers, bool)
+            or int(self.native_volume_workers) <= 0
+        ):
+            raise ValueError(
+                "pipeline.preprocessing.native_volume_workers must be a positive integer"
+            )
         return self
 
-    @model_validator(mode='after')
-    def validate_unified_normalizer_sequence(self) -> 'PreprocessingConfig':
+    @model_validator(mode="after")
+    def validate_unified_normalizer_sequence(self) -> "PreprocessingConfig":
         unified_indices = [
             index
             for index, step in enumerate(self.sequence)
@@ -391,7 +439,7 @@ class PreprocessingConfig(BaseModel):
                 f"{legacy_normalizers[0]!r}"
             )
         return self
-    
+
     model_config = ConfigDict(frozen=True)
 
 
@@ -407,7 +455,7 @@ class MatlabMorphologyConfig(BaseModel):
     radius: int = Field(default=2, gt=0)
     height: int = Field(default=3, gt=0)
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class MatlabPreprocessingProviderConfig(BaseModel):
@@ -426,13 +474,15 @@ class MatlabPreprocessingProviderConfig(BaseModel):
     use_gpu: Literal[False] = False
     morphology: MatlabMorphologyConfig = Field(default_factory=MatlabMorphologyConfig)
 
-    @model_validator(mode='after')
-    def validate_entrypoint(self) -> 'MatlabPreprocessingProviderConfig':
+    @model_validator(mode="after")
+    def validate_entrypoint(self) -> "MatlabPreprocessingProviderConfig":
         if not self.entrypoint.strip():
-            raise ValueError("providers.matlab.preprocessing.entrypoint must be a non-empty MATLAB function name")
+            raise ValueError(
+                "providers.matlab.preprocessing.entrypoint must be a non-empty MATLAB function name"
+            )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class MatlabRegistrationProviderConfig(BaseModel):
@@ -446,17 +496,19 @@ class MatlabRegistrationProviderConfig(BaseModel):
 
     runtime_path: Path = Path("matlab_runtime/pystar_registration")
     entrypoint: str = "pystar_register_global_entry"
-    local_entrypoints: Dict[str, str] = Field(
+    local_entrypoints: dict[str, str] = Field(
         default_factory=lambda: {"demons_3d": "pystar_register_local_demons_entry"}
     )
     volume_transfer_mode: Literal["temporary_tiff"] = "temporary_tiff"
     input_volume_dtype: Literal["uint8"] = "uint8"
     use_gpu: Literal[False] = False
 
-    @model_validator(mode='after')
-    def validate_entrypoint(self) -> 'MatlabRegistrationProviderConfig':
+    @model_validator(mode="after")
+    def validate_entrypoint(self) -> "MatlabRegistrationProviderConfig":
         if not self.entrypoint.strip():
-            raise ValueError("providers.matlab.registration.entrypoint must be a non-empty MATLAB function name")
+            raise ValueError(
+                "providers.matlab.registration.entrypoint must be a non-empty MATLAB function name"
+            )
 
         for method_name, entrypoint in self.local_entrypoints.items():
             if method_name not in SUPPORTED_LOCAL_REGISTRATION_METHODS:
@@ -469,7 +521,7 @@ class MatlabRegistrationProviderConfig(BaseModel):
                 )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class MatlabSpotFindingProviderConfig(BaseModel):
@@ -486,13 +538,15 @@ class MatlabSpotFindingProviderConfig(BaseModel):
     volume_transfer_mode: Literal["temporary_tiff"] = "temporary_tiff"
     input_volume_dtype: Literal["uint8"] = "uint8"
 
-    @model_validator(mode='after')
-    def validate_entrypoint(self) -> 'MatlabSpotFindingProviderConfig':
+    @model_validator(mode="after")
+    def validate_entrypoint(self) -> "MatlabSpotFindingProviderConfig":
         if not self.entrypoint.strip():
-            raise ValueError("providers.matlab.spot_finding.entrypoint must be a non-empty MATLAB function name")
+            raise ValueError(
+                "providers.matlab.spot_finding.entrypoint must be a non-empty MATLAB function name"
+            )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class MatlabExtractionProviderConfig(BaseModel):
@@ -510,13 +564,15 @@ class MatlabExtractionProviderConfig(BaseModel):
     coords_transfer_mode: Literal["temporary_csv"] = "temporary_csv"
     input_volume_dtype: Literal["uint8", "float32"] = "float32"
 
-    @model_validator(mode='after')
-    def validate_entrypoint(self) -> 'MatlabExtractionProviderConfig':
+    @model_validator(mode="after")
+    def validate_entrypoint(self) -> "MatlabExtractionProviderConfig":
         if not self.entrypoint.strip():
-            raise ValueError("providers.matlab.extraction.entrypoint must be a non-empty MATLAB function name")
+            raise ValueError(
+                "providers.matlab.extraction.entrypoint must be a non-empty MATLAB function name"
+            )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class MatlabSharedSessionConfig(BaseModel):
@@ -529,16 +585,18 @@ class MatlabSharedSessionConfig(BaseModel):
     """
 
     enabled: bool = False
-    name: Optional[str] = None
+    name: str | None = None
     lifetime: Literal["run", "fov"] = "run"
     health_check_timeout_s: float = Field(default=30.0, gt=0)
 
-    @model_validator(mode='after')
-    def validate_session_name(self) -> 'MatlabSharedSessionConfig':
+    @model_validator(mode="after")
+    def validate_session_name(self) -> "MatlabSharedSessionConfig":
         if self.name is None:
             return self
         if not isinstance(self.name, str) or not self.name.strip():
-            raise ValueError("providers.matlab.shared_session.name must be a non-empty string when provided")
+            raise ValueError(
+                "providers.matlab.shared_session.name must be a non-empty string when provided"
+            )
         name = self.name.strip()
         if len(name) > 63:
             raise ValueError(
@@ -553,7 +611,7 @@ class MatlabSharedSessionConfig(BaseModel):
         object.__setattr__(self, "name", name)
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class MatlabProviderConfig(BaseModel):
@@ -566,13 +624,23 @@ class MatlabProviderConfig(BaseModel):
     """
 
     enabled: bool = True
-    shared_session: MatlabSharedSessionConfig = Field(default_factory=MatlabSharedSessionConfig)
-    preprocessing: MatlabPreprocessingProviderConfig = Field(default_factory=MatlabPreprocessingProviderConfig)
-    registration: MatlabRegistrationProviderConfig = Field(default_factory=MatlabRegistrationProviderConfig)
-    spot_finding: MatlabSpotFindingProviderConfig = Field(default_factory=MatlabSpotFindingProviderConfig)
-    extraction: MatlabExtractionProviderConfig = Field(default_factory=MatlabExtractionProviderConfig)
+    shared_session: MatlabSharedSessionConfig = Field(
+        default_factory=MatlabSharedSessionConfig
+    )
+    preprocessing: MatlabPreprocessingProviderConfig = Field(
+        default_factory=MatlabPreprocessingProviderConfig
+    )
+    registration: MatlabRegistrationProviderConfig = Field(
+        default_factory=MatlabRegistrationProviderConfig
+    )
+    spot_finding: MatlabSpotFindingProviderConfig = Field(
+        default_factory=MatlabSpotFindingProviderConfig
+    )
+    extraction: MatlabExtractionProviderConfig = Field(
+        default_factory=MatlabExtractionProviderConfig
+    )
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class ProvidersConfig(BaseModel):
@@ -580,56 +648,61 @@ class ProvidersConfig(BaseModel):
 
     matlab: MatlabProviderConfig = Field(default_factory=MatlabProviderConfig)
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
 
 class BsplineConfig(BaseModel):
     """Native B-spline local-registration tuning parameters."""
 
     grid_spacing: int = 50  # 控制点间距，单位像素
-    num_iter: int = 50      # 优化迭代次数
+    num_iter: int = 50  # 优化迭代次数
     model_config = ConfigDict(frozen=True)
-    
+
+
 class OpticalFlowConfig(BaseModel):
     """
     专门管理光流法的参数。
     """
+
     attachment: float = 15.0  # 越小越紧跟数据(容易受噪点影响)，越大越平滑
-    tightness: float = 0.3    # 平滑项权重
-    num_warp: int = 5         # 图像金字塔每层的变形次数
-    num_iter: int = 10        # 迭代次数
-    tol: float = 0.0001       # 收敛容差
-    prefilter: bool = False   # 是否预过滤
+    tightness: float = 0.3  # 平滑项权重
+    num_warp: int = 5  # 图像金字塔每层的变形次数
+    num_iter: int = 10  # 迭代次数
+    tol: float = 0.0001  # 收敛容差
+    prefilter: bool = False  # 是否预过滤
 
     model_config = ConfigDict(frozen=True)
-    
+
+
 class Demons3DConfig(BaseModel):
     """
     专门管理 3D Demons 配准的参数。
     对应 MATLAB 的 imregdemons 函数。
     """
+
     num_iter: int = 50  # 对应 MATLAB 的 Iterations 参数
     smoothing_sigma: float = 1.0  # 对应 MATLAB 的 AccumulatedFieldSmoothing
-    
+
     # 多分辨率金字塔参数。
     # MATLAB provider forwards positive integers to MATLAB PyramidLevels;
     # None preserves MATLAB runtime auto-computation. Native SimpleITK
     # DemonsRegistrationFilter has no multi-level pyramid API here, so
     # registration.py accepts only None/1 for native execution and fails loudly
     # for values greater than one.
-    pyramid_levels: Optional[int] = None
-    
+    pyramid_levels: int | None = None
+
     # 是否使用分块处理（针对大图像）
     # 默认保持关闭；开启后默认按 MATLAB sqrt_pieces=4 的 subtile 合同构建 4x4 tiles。
     # 如果显式给出 tile_grid_shape_yx，则它优先于 sqrt_pieces；当 layout_policy=matlab_subtile 时必须保持正方形。
     use_tiling: bool = False
     tile_size: int = 512
-    tile_overlap: Optional[int] = None
-    sqrt_pieces: Optional[int] = 4
-    tile_grid_shape_yx: Optional[Tuple[int, int]] = None
+    tile_overlap: int | None = None
+    sqrt_pieces: int | None = 4
+    tile_grid_shape_yx: tuple[int, int] | None = None
     tiling_layout_policy: Literal["matlab_subtile", "even_split"] = "matlab_subtile"
     profile_pre_peak_native_provider: bool = False
 
-    @model_validator(mode='before')
+    @model_validator(mode="before")
     @classmethod
     def reject_invalid_pyramid_levels(cls, data: Any) -> Any:
         if isinstance(data, dict):
@@ -642,21 +715,33 @@ class Demons3DConfig(BaseModel):
                 )
         return data
 
-    @model_validator(mode='after')
-    def validate_tiling(self) -> 'Demons3DConfig':
+    @model_validator(mode="after")
+    def validate_tiling(self) -> "Demons3DConfig":
         if self.num_iter <= 0:
-            raise ValueError("registration.local.params.demons_3d.num_iter must be positive")
+            raise ValueError(
+                "registration.local.params.demons_3d.num_iter must be positive"
+            )
         if self.smoothing_sigma < 0:
-            raise ValueError("registration.local.params.demons_3d.smoothing_sigma must be non-negative")
+            raise ValueError(
+                "registration.local.params.demons_3d.smoothing_sigma must be non-negative"
+            )
         if self.pyramid_levels is not None and self.pyramid_levels <= 0:
-            raise ValueError("registration.local.params.demons_3d.pyramid_levels must be positive when provided")
+            raise ValueError(
+                "registration.local.params.demons_3d.pyramid_levels must be positive when provided"
+            )
         if self.tile_size <= 0:
-            raise ValueError("registration.local.params.demons_3d.tile_size must be positive")
+            raise ValueError(
+                "registration.local.params.demons_3d.tile_size must be positive"
+            )
         if self.tile_overlap is not None and self.tile_overlap < 0:
-            raise ValueError("registration.local.params.demons_3d.tile_overlap must be non-negative when provided")
+            raise ValueError(
+                "registration.local.params.demons_3d.tile_overlap must be non-negative when provided"
+            )
 
         if self.sqrt_pieces is not None and self.sqrt_pieces <= 0:
-            raise ValueError("registration.local.params.demons_3d.sqrt_pieces must be positive when provided")
+            raise ValueError(
+                "registration.local.params.demons_3d.sqrt_pieces must be positive when provided"
+            )
 
         if self.tile_grid_shape_yx is not None:
             grid_shape = tuple(int(value) for value in self.tile_grid_shape_yx)
@@ -668,7 +753,10 @@ class Demons3DConfig(BaseModel):
                 raise ValueError(
                     "registration.local.params.demons_3d.tile_grid_shape_yx must contain positive integers"
                 )
-            if self.tiling_layout_policy == "matlab_subtile" and grid_shape[0] != grid_shape[1]:
+            if (
+                self.tiling_layout_policy == "matlab_subtile"
+                and grid_shape[0] != grid_shape[1]
+            ):
                 raise ValueError(
                     "registration.local.params.demons_3d.tile_grid_shape_yx must stay square when tiling_layout_policy='matlab_subtile'"
                 )
@@ -680,7 +768,7 @@ class Demons3DConfig(BaseModel):
                     "registration.local.params.demons_3d.matlab_subtile layout requires sqrt_pieces or tile_grid_shape_yx"
                 )
         return self
-    
+
     model_config = ConfigDict(frozen=True)
 
 
@@ -691,7 +779,9 @@ class FieldSemanticsConfig(BaseModel):
     """
 
     representation: Literal["residual", "total", "unknown"] = "unknown"
-    composition: Literal["sequential_global_then_local", "independent", "unknown"] = "unknown"
+    composition: Literal["sequential_global_then_local", "independent", "unknown"] = (
+        "unknown"
+    )
     status: Literal["settled", "provisional", "unknown"] = "unknown"
 
     model_config = ConfigDict(frozen=True)
@@ -703,7 +793,7 @@ class FieldSemanticsConfig(BaseModel):
             and self.status == "unknown"
         )
 
-    def as_dict(self) -> Dict[str, str]:
+    def as_dict(self) -> dict[str, str]:
         return {
             "representation": self.representation,
             "composition": self.composition,
@@ -720,18 +810,22 @@ class RegistrationInputConfig(BaseModel):
     """
 
     method: Literal["mip_all_channels", "single_channel"] = "mip_all_channels"
-    single_channel_id: Optional[int] = None
-    mip_channels: Optional[List[int]] = None
+    single_channel_id: int | None = None
+    mip_channels: list[int] | None = None
 
-    @model_validator(mode='after')
-    def validate_input_mode(self) -> 'RegistrationInputConfig':
+    @model_validator(mode="after")
+    def validate_input_mode(self) -> "RegistrationInputConfig":
         if self.method == "single_channel" and self.single_channel_id is None:
-            raise ValueError("registration.source.single_channel_id is required when method='single_channel'")
+            raise ValueError(
+                "registration.source.single_channel_id is required when method='single_channel'"
+            )
         if self.method == "mip_all_channels" and self.mip_channels is None:
-            raise ValueError("registration.source.mip_channels is required when method='mip_all_channels'")
+            raise ValueError(
+                "registration.source.mip_channels is required when method='mip_all_channels'"
+            )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class GlobalRegistrationParams(BaseModel):
@@ -741,7 +835,7 @@ class GlobalRegistrationParams(BaseModel):
     downsample_factor: int = 4
     max_shift: int = 200
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class GlobalRegistrationStageConfig(BaseModel):
@@ -757,10 +851,12 @@ class GlobalRegistrationStageConfig(BaseModel):
     provider: Literal["native", "matlab"] = "native"
     params: GlobalRegistrationParams = Field(default_factory=GlobalRegistrationParams)
 
-    @model_validator(mode='after')
-    def validate_stage(self) -> 'GlobalRegistrationStageConfig':
+    @model_validator(mode="after")
+    def validate_stage(self) -> "GlobalRegistrationStageConfig":
         if not self.enabled:
-            raise ValueError("registration.global.enabled must remain true for the current runtime contract")
+            raise ValueError(
+                "registration.global.enabled must remain true for the current runtime contract"
+            )
         if self.method not in SUPPORTED_GLOBAL_REGISTRATION_METHODS:
             raise ValueError(
                 f"Unsupported registration.global.method {self.method!r}. "
@@ -773,7 +869,7 @@ class GlobalRegistrationStageConfig(BaseModel):
             )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class LocalRegistrationParams(BaseModel):
@@ -783,7 +879,7 @@ class LocalRegistrationParams(BaseModel):
     optical_flow: OpticalFlowConfig = Field(default_factory=OpticalFlowConfig)
     demons_3d: Demons3DConfig = Field(default_factory=Demons3DConfig)
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class LocalRegistrationStageConfig(BaseModel):
@@ -799,8 +895,8 @@ class LocalRegistrationStageConfig(BaseModel):
     provider: Literal["native", "matlab"] = "native"
     params: LocalRegistrationParams = Field(default_factory=LocalRegistrationParams)
 
-    @model_validator(mode='after')
-    def validate_stage(self) -> 'LocalRegistrationStageConfig':
+    @model_validator(mode="after")
+    def validate_stage(self) -> "LocalRegistrationStageConfig":
         if self.method not in SUPPORTED_LOCAL_REGISTRATION_METHODS:
             raise ValueError(
                 f"Unsupported registration.local.method {self.method!r}. "
@@ -817,7 +913,7 @@ class LocalRegistrationStageConfig(BaseModel):
             )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class RegistrationGuardsConfig(BaseModel):
@@ -826,7 +922,7 @@ class RegistrationGuardsConfig(BaseModel):
     skip_if_global_corr_below: float = 0.2
     reject_if_correlation_worse: bool = True
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class MatlabLocalParallelConfig(BaseModel):
@@ -841,20 +937,24 @@ class MatlabLocalParallelConfig(BaseModel):
     workers: int = 2
     strict_equivalence_audit: bool = True
 
-    @model_validator(mode='before')
+    @model_validator(mode="before")
     @classmethod
     def reject_bool_worker_values(cls, data: Any) -> Any:
         if isinstance(data, dict) and isinstance(data.get("workers"), bool):
-            raise ValueError("registration.matlab_local_parallel.workers must be an integer, not a boolean")
+            raise ValueError(
+                "registration.matlab_local_parallel.workers must be an integer, not a boolean"
+            )
         return data
 
-    @model_validator(mode='after')
-    def validate_parallel_workers(self) -> 'MatlabLocalParallelConfig':
+    @model_validator(mode="after")
+    def validate_parallel_workers(self) -> "MatlabLocalParallelConfig":
         if self.enabled and (isinstance(self.workers, bool) or int(self.workers) <= 0):
-            raise ValueError("registration.matlab_local_parallel.workers must be a positive integer when enabled")
+            raise ValueError(
+                "registration.matlab_local_parallel.workers must be a positive integer when enabled"
+            )
         return self
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class RegistrationConfig(BaseModel):
@@ -869,18 +969,24 @@ class RegistrationConfig(BaseModel):
 
     reference_round: int
     source: RegistrationInputConfig = Field(default_factory=RegistrationInputConfig)
-    global_stage: GlobalRegistrationStageConfig = Field(default_factory=GlobalRegistrationStageConfig, alias="global")
-    local: LocalRegistrationStageConfig = Field(default_factory=LocalRegistrationStageConfig)
+    global_stage: GlobalRegistrationStageConfig = Field(
+        default_factory=GlobalRegistrationStageConfig, alias="global"
+    )
+    local: LocalRegistrationStageConfig = Field(
+        default_factory=LocalRegistrationStageConfig
+    )
     guards: RegistrationGuardsConfig = Field(default_factory=RegistrationGuardsConfig)
-    matlab_local_parallel: MatlabLocalParallelConfig = Field(default_factory=MatlabLocalParallelConfig)
+    matlab_local_parallel: MatlabLocalParallelConfig = Field(
+        default_factory=MatlabLocalParallelConfig
+    )
 
     # 位移场语义：registration producer 对外声明当前 field 的表示/组合方式
     field_semantics: FieldSemanticsConfig = Field(default_factory=FieldSemanticsConfig)
-    
+
     # 质量控制参数
     min_peak_intensity: float = 10.0
     min_correlation: float = 0.2
-    
+
     # 输出参数
     save_displacement_fields: bool = True
     save_registered_images: bool = False
@@ -890,11 +996,11 @@ class RegistrationConfig(BaseModel):
         return self.source.method
 
     @property
-    def single_channel_id(self) -> Optional[int]:
+    def single_channel_id(self) -> int | None:
         return self.source.single_channel_id
 
     @property
-    def mip_channels(self) -> Optional[List[int]]:
+    def mip_channels(self) -> list[int] | None:
         return self.source.mip_channels
 
     @property
@@ -922,7 +1028,7 @@ class RegistrationConfig(BaseModel):
         return self.global_stage.provider
 
     @property
-    def local_provider(self) -> Optional[str]:
+    def local_provider(self) -> str | None:
         if not self.local.enabled:
             return None
         return self.local.provider
@@ -939,8 +1045,8 @@ class RegistrationConfig(BaseModel):
     def demons_3d(self) -> Demons3DConfig:
         return self.local.params.demons_3d
 
-    @model_validator(mode='after')
-    def align_guard_defaults(self) -> 'RegistrationConfig':
+    @model_validator(mode="after")
+    def align_guard_defaults(self) -> "RegistrationConfig":
         if self.min_correlation != self.guards.skip_if_global_corr_below:
             self.min_correlation = self.guards.skip_if_global_corr_below
         if self.matlab_local_parallel.enabled:
@@ -960,7 +1066,8 @@ class RegistrationConfig(BaseModel):
                 )
         return self
 
-    model_config = ConfigDict(extra='forbid', populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
 
 class SpotiflowConfig(BaseModel):
     """Spotiflow model and probability threshold parameters."""
@@ -970,21 +1077,23 @@ class SpotiflowConfig(BaseModel):
     use_gpu: bool = True
     model_config = ConfigDict(frozen=True)
 
+
 class BlobDogConfig(BaseModel):
     """Difference-of-Gaussians blob detector parameters."""
 
-    min_sigma: Union[List[float], float] = Field(default_factory=lambda: [0.5, 0.5, 0.5])
-    max_sigma: Union[List[float], float] = Field(default_factory=lambda: [2.0, 5.0, 5.0])
+    min_sigma: list[float] | float = Field(default_factory=lambda: [0.5, 0.5, 0.5])
+    max_sigma: list[float] | float = Field(default_factory=lambda: [2.0, 5.0, 5.0])
     threshold: float = 0.05
     overlap: float = 0.5
 
-    @model_validator(mode='after')
-    def normalize_sigmas(self) -> 'BlobDogConfig':
+    @model_validator(mode="after")
+    def normalize_sigmas(self) -> "BlobDogConfig":
         """
         无论用户输入 0.5 还是 [0.5, 0.5, 0.5]，
         在模型初始化后，它们全部变成 [0.5, 0.5, 0.5]。
         """
-        def to_list(val: Union[List[float], float]) -> List[float]:
+
+        def to_list(val: list[float] | float) -> list[float]:
             if isinstance(val, (int, float)):
                 return [float(val)] * 3
             return [float(item) for item in val]
@@ -994,14 +1103,17 @@ class BlobDogConfig(BaseModel):
 
         # 简单的校验：确保列表长度是 3
         if len(min_sigma) != 3 or len(max_sigma) != 3:
-            raise ValueError("Sigma must be a single float or a list of 3 floats (Z, Y, X)")
+            raise ValueError(
+                "Sigma must be a single float or a list of 3 floats (Z, Y, X)"
+            )
 
         object.__setattr__(self, "min_sigma", min_sigma)
         object.__setattr__(self, "max_sigma", max_sigma)
-            
+
         return self
 
-    model_config = {"frozen": True} # 保持实用主义，配置一旦生成就不该被后面的人乱改
+    model_config = {"frozen": True}  # 保持实用主义，配置一旦生成就不该被后面的人乱改
+
 
 class PeakLocalMaxConfig(BaseModel):
     """Native Max3D regional-maxima threshold parameters.
@@ -1017,6 +1129,7 @@ class PeakLocalMaxConfig(BaseModel):
     exclude_border: bool = True
     model_config = ConfigDict(frozen=True)
 
+
 class SpotFindingConfig(BaseModel):
     """Spot-finding stage configuration.
 
@@ -1027,22 +1140,24 @@ class SpotFindingConfig(BaseModel):
     """
 
     # 核心开关
-    algorithm: Literal["spotiflow", "blob_dog", "peak_local_max"] = "peak_local_max"  # 默认值
+    algorithm: Literal["spotiflow", "blob_dog", "peak_local_max"] = (
+        "peak_local_max"  # 默认值
+    )
     provider: Literal["native", "matlab"] = "native"
-    
+
     # 通用参数
     reference_round: int = 1
     method: str = "max_intensity"
     smooth_sigma: float = 1.0
-    
+
     # 嵌套的子配置对象
     # 就算 YAML 里没写具体的子项，它们也会以默认值存在
     spotiflow: SpotiflowConfig = SpotiflowConfig()
     blob_dog: BlobDogConfig = BlobDogConfig()
     peak_local_max: PeakLocalMaxConfig = PeakLocalMaxConfig()
 
-    @model_validator(mode='after')
-    def validate_provider_algorithm_pair(self) -> 'SpotFindingConfig':
+    @model_validator(mode="after")
+    def validate_provider_algorithm_pair(self) -> "SpotFindingConfig":
         if self.provider not in SUPPORTED_SPOT_FINDING_PROVIDERS:
             raise ValueError(
                 f"Unsupported spot_finding.provider {self.provider!r}. "
@@ -1057,8 +1172,9 @@ class SpotFindingConfig(BaseModel):
 
         return self
 
-    model_config = ConfigDict(extra='forbid')
-    
+    model_config = ConfigDict(extra="forbid")
+
+
 class ExtractionConfig(BaseModel):
     """Signal extraction configuration.
 
@@ -1071,12 +1187,14 @@ class ExtractionConfig(BaseModel):
 
     method: str = "box_sum"
     provider: Literal["native", "matlab"] = "native"
-    integration_box: List[int] = [1, 3, 3]
+    integration_box: list[int] = [1, 3, 3]
     handle_out_of_bounds: str = "pad_zero"
-    transform_application_mode: Literal["coordinate_mapping", "image_warp"] = "image_warp"
+    transform_application_mode: Literal["coordinate_mapping", "image_warp"] = (
+        "image_warp"
+    )
 
-    @model_validator(mode='after')
-    def validate_provider_method_pair(self) -> 'ExtractionConfig':
+    @model_validator(mode="after")
+    def validate_provider_method_pair(self) -> "ExtractionConfig":
         if self.provider not in SUPPORTED_EXTRACTION_PROVIDERS:
             raise ValueError(
                 f"Unsupported extraction.provider {self.provider!r}. "
@@ -1090,6 +1208,7 @@ class ExtractionConfig(BaseModel):
 
         return self
 
+
 class DecodingRuleConfig(BaseModel):
     """One optional post-calling rule in the decoding rule pipeline."""
 
@@ -1098,7 +1217,8 @@ class DecodingRuleConfig(BaseModel):
     enabled: bool = True
     hard: bool = True
     weight: float = 1.0
-    params: Dict[str, Any] = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
+
 
 class WeightedRescueConfig(BaseModel):
     """Experimental weighted-nearest-codebook rescue parameters."""
@@ -1107,23 +1227,26 @@ class WeightedRescueConfig(BaseModel):
     target: Literal["background", "all"] = "background"
     max_weighted_distance: float = 1.5
     min_second_gap: float = 0.0
-    round_weights: Optional[List[float]] = None
+    round_weights: list[float] | None = None
+
 
 class DecodingConfig(BaseModel):
     """Barcode decoding and gating configuration."""
 
     quality_threshold: float = 0.5
     gating_mode: Literal["pattern_first", "legacy_membership_first"] = "pattern_first"
-    max_soft_penalty: Optional[float] = None
-    rules: List[DecodingRuleConfig] = Field(default_factory=list)
-    round_channel_bias: Dict[int, List[float]] = Field(default_factory=dict)
+    max_soft_penalty: float | None = None
+    rules: list[DecodingRuleConfig] = Field(default_factory=list)
+    round_channel_bias: dict[int, list[float]] = Field(default_factory=dict)
     weighted_rescue: WeightedRescueConfig = Field(default_factory=WeightedRescueConfig)
+
 
 class OutputConfig(BaseModel):
     """Canonical output root and QC-image switch."""
 
     directory: str
     save_qc_images: bool = True
+
 
 class QCConfig(BaseModel):
     """Global QC-report switch."""
@@ -1148,11 +1271,11 @@ class PipelineConfig(BaseModel):
     spot_finding: SpotFindingConfig
     extraction: ExtractionConfig
     decoding: DecodingConfig = Field(default_factory=DecodingConfig)
-    output: OutputConfig 
+    output: OutputConfig
     qc: QCConfig
 
-    @model_validator(mode='after')
-    def align_field_semantics(self) -> 'PipelineConfig':
+    @model_validator(mode="after")
+    def align_field_semantics(self) -> "PipelineConfig":
         pipeline_semantics = self.field_semantics
         registration_semantics = self.registration.field_semantics
 
@@ -1173,7 +1296,7 @@ class PipelineConfig(BaseModel):
 
         return self
 
-    model_config = ConfigDict(extra='forbid')
+    model_config = ConfigDict(extra="forbid")
 
     def qc_images_enabled(self) -> bool:
         """Backward-compatible effective switch for QC image generation.
@@ -1184,7 +1307,7 @@ class PipelineConfig(BaseModel):
         """
         return bool(self.qc.enable) and bool(self.output.save_qc_images)
 
-    def preprocessing_providers_used(self) -> List[str]:
+    def preprocessing_providers_used(self) -> list[str]:
         used = {step.provider for step in self.preprocessing.sequence}
         return sorted(used) if used else ["native"]
 
@@ -1206,7 +1329,10 @@ class PipelineConfig(BaseModel):
         return "mixed"
 
     def uses_matlab_registration(self) -> bool:
-        return self.registration.global_provider == "matlab" or self.registration.local_provider == "matlab"
+        return (
+            self.registration.global_provider == "matlab"
+            or self.registration.local_provider == "matlab"
+        )
 
     def registration_provider_mode(self) -> str:
         global_provider = self.registration.global_provider
@@ -1221,44 +1347,55 @@ class PipelineConfig(BaseModel):
 def _matlab_registration_local_entrypoint_for_method(
     providers: ProvidersConfig,
     method: str,
-) -> Optional[str]:
+) -> str | None:
     return providers.matlab.registration.local_entrypoints.get(method)
+
 
 class ExperimentConfig(BaseModel):
     """Validated experiment configuration returned by `load_config`.
 
     The object is the single source of truth passed to all runtime stages. It
-    stores the parsed YAML plus non-serialized provenance (`config_source_path`
-    and `config_sha256`) so reports can identify exactly which config was used.
+    stores the parsed YAML plus its source path for runtime reports.
     """
 
     dataset: DatasetConfig
     codebook: CodebookConfig
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     pipeline: PipelineConfig
-    config_source_path: Optional[Path] = Field(default=None, exclude=True)
-    config_sha256: Optional[str] = Field(default=None, exclude=True)
+    config_source_path: Path | None = Field(default=None, exclude=True)
 
-    @model_validator(mode='after')
-    def validate_provider_runtime_contracts(self) -> 'ExperimentConfig':
+    @model_validator(mode="after")
+    def validate_provider_runtime_contracts(self) -> "ExperimentConfig":
         matlab_fields = set(self.providers.matlab.model_fields_set)
 
-        if self.pipeline.uses_matlab_preprocessing() and "preprocessing" not in matlab_fields:
+        if (
+            self.pipeline.uses_matlab_preprocessing()
+            and "preprocessing" not in matlab_fields
+        ):
             raise ValueError(
                 "providers.matlab.preprocessing must be explicitly configured when any preprocessing.sequence step selects provider='matlab'"
             )
 
-        if self.pipeline.uses_matlab_preprocessing() and not self.providers.matlab.enabled:
+        if (
+            self.pipeline.uses_matlab_preprocessing()
+            and not self.providers.matlab.enabled
+        ):
             raise ValueError(
                 "providers.matlab.enabled must be true when any preprocessing.sequence step selects provider='matlab'"
             )
 
-        if self.pipeline.registration.global_provider == "matlab" and "registration" not in matlab_fields:
+        if (
+            self.pipeline.registration.global_provider == "matlab"
+            and "registration" not in matlab_fields
+        ):
             raise ValueError(
                 "providers.matlab.registration must be explicitly configured when registration.global.provider='matlab'"
             )
 
-        if self.pipeline.registration.global_provider == "matlab" and not self.providers.matlab.enabled:
+        if (
+            self.pipeline.registration.global_provider == "matlab"
+            and not self.providers.matlab.enabled
+        ):
             raise ValueError(
                 "providers.matlab.enabled must be true when registration.global.provider='matlab'"
             )
@@ -1273,17 +1410,28 @@ class ExperimentConfig(BaseModel):
                     "providers.matlab.enabled must be true when registration.local.provider='matlab'"
                 )
             local_method = self.pipeline.registration.local_method
-            if _matlab_registration_local_entrypoint_for_method(self.providers, local_method) is None:
+            if (
+                _matlab_registration_local_entrypoint_for_method(
+                    self.providers, local_method
+                )
+                is None
+            ):
                 raise ValueError(
                     f"providers.matlab.registration.local_entrypoints is missing an entrypoint for local method {local_method!r}"
                 )
 
-        if self.pipeline.uses_matlab_spot_finding() and "spot_finding" not in matlab_fields:
+        if (
+            self.pipeline.uses_matlab_spot_finding()
+            and "spot_finding" not in matlab_fields
+        ):
             raise ValueError(
                 "providers.matlab.spot_finding must be explicitly configured when spot_finding.provider='matlab'"
             )
 
-        if self.pipeline.uses_matlab_spot_finding() and not self.providers.matlab.enabled:
+        if (
+            self.pipeline.uses_matlab_spot_finding()
+            and not self.providers.matlab.enabled
+        ):
             raise ValueError(
                 "providers.matlab.enabled must be true when spot_finding.provider='matlab'"
             )
@@ -1310,7 +1458,9 @@ def _validate_release_facing_fields(raw_data: Any) -> None:
         raise ValueError("Config missing required 'pipeline' mapping")
 
     missing_pipeline_fields = [
-        field_name for field_name in REQUIRED_PIPELINE_RELEASE_FIELDS if field_name not in pipeline
+        field_name
+        for field_name in REQUIRED_PIPELINE_RELEASE_FIELDS
+        if field_name not in pipeline
     ]
     if missing_pipeline_fields:
         raise ValueError(
@@ -1323,7 +1473,9 @@ def _validate_release_facing_fields(raw_data: Any) -> None:
         raise ValueError("Config missing required 'pipeline.extraction' mapping")
 
     missing_extraction_fields = [
-        field_name for field_name in REQUIRED_EXTRACTION_RELEASE_FIELDS if field_name not in extraction
+        field_name
+        for field_name in REQUIRED_EXTRACTION_RELEASE_FIELDS
+        if field_name not in extraction
     ]
     if missing_extraction_fields:
         raise ValueError(
@@ -1331,7 +1483,9 @@ def _validate_release_facing_fields(raw_data: Any) -> None:
             + ", ".join(missing_extraction_fields)
         )
 
+
 # --- 加载器 ---
+
 
 def load_config(config_path: str) -> ExperimentConfig:
     """
@@ -1341,23 +1495,22 @@ def load_config(config_path: str) -> ExperimentConfig:
     if not path.exists():
         raise FileNotFoundError(f"Config file not found: {path}")
 
-    raw_text = path.read_text(encoding='utf-8')
+    raw_text = path.read_text(encoding="utf-8")
     try:
         raw_data = yaml.safe_load(raw_text)
     except yaml.YAMLError as e:
-        raise ValueError(f"Invalid YAML format: {e}")
+        raise ValueError(f"Invalid YAML format: {e}") from e
 
     _validate_release_facing_fields(raw_data)
 
     try:
         config = ExperimentConfig(**raw_data)
         config.config_source_path = path.resolve()
-        config.config_sha256 = f"sha256:{hashlib.sha256(raw_text.encode('utf-8')).hexdigest()}"
-        
+
         # 简单的业务逻辑检查
         if config.dataset.pixel_size_xy_nm <= 0:
             raise ValueError("Pixel size must be positive!")
-            
+
         return config
     except ValidationError as e:
         print("\n Configuration Error: Your yaml file is garbage.")
@@ -1372,22 +1525,24 @@ if __name__ == "__main__":
     try:
         # 尝试
         config = load_config("experiment_config.yaml")
-        
+
         print(" SUCCESS! Config loaded and validated.")
         print("-" * 40)
-        
+
         # 验证一下读取到的数据是不是我们写的
         # dataset 是对象，所以用 .dataset
         # dimensions 是我们在 model 里定义为 Dict 的字段，所以用 ['z']
-        print(f"Dimensions: Z={config.dataset.dimensions['z']}, W={config.dataset.dimensions['width']}")
-        
+        print(
+            f"Dimensions: Z={config.dataset.dimensions['z']}, W={config.dataset.dimensions['width']}"
+        )
+
         # 2. 访问 pipeline (Object) -> registration (Object) -> method (Attribute)
         # 这里的 registration 是 RegistrationConfig 的实例，不是字典！
         print(f"Registration Method: {config.pipeline.registration.method}")
         print(f"FOVs to process: {len(config.dataset.parsed_fovs)} positions")
         print(f"First 5 FOVs: {config.dataset.parsed_fovs[:5]}...")
         print(f"Round 1 Channels: {config.dataset.round_structure[1]}")
-        
+
         # 比如测试一个没填的字段 (它应该报错或返回None，取决于定义，但这里我们填全了)
         print("-" * 40)
 
