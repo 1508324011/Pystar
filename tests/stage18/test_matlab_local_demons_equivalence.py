@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
+import pytest
 from numpy.typing import NDArray
 
 from pystar._io_paths import (
@@ -15,6 +16,7 @@ from pystar._io_paths import (
 )
 from pystar._registration_equivalence import (
     build_registration_equivalence_report,
+    compare_flow_arrays,
     compare_local_demons_requests,
     compare_registration_diagnostics_schema,
     compare_tiled_flow_outputs,
@@ -110,6 +112,131 @@ def _tile_results(*, candidate: bool = False) -> list[dict[str, Any]]:
         {"tile": tile, "flow_tile": _flow_tile(tile), "request": _request(tile, volatile_suffix=suffix)}
         for tile in _tiles()
     ]
+
+
+def test_compare_flow_arrays_does_not_materialize_full_array_copies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pystar._registration_equivalence as equivalence_module
+
+    class GuardedArray(np.ndarray):
+        def __getattribute__(self, name: str) -> Any:
+            if name in {"astype", "tobytes"}:
+                raise AssertionError(
+                    "large flow comparison must not copy through astype/tobytes"
+                )
+            return super().__getattribute__(name)
+
+    baseline = np.arange(24, dtype=np.float32).reshape(3, 2, 2, 2).view(GuardedArray)
+    candidate = np.array(baseline, dtype=np.float32)
+    original_asarray = equivalence_module.np.asarray
+
+    def preserve_guarded_array(value: object, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(value, GuardedArray):
+            return value
+        return original_asarray(value, *args, **kwargs)
+
+    monkeypatch.setattr(equivalence_module.np, "asarray", preserve_guarded_array)
+
+    result = compare_flow_arrays(baseline, candidate)
+
+    assert result.passed is True
+    assert result.hash_equal is True
+    assert result.max_abs_diff == 0.0
+
+
+@pytest.mark.parametrize(
+    "layout", ["contiguous", "last_axis_stride", "negative_stride"]
+)
+def test_compare_flow_arrays_bounds_each_numeric_comparison_chunk(
+    monkeypatch: pytest.MonkeyPatch,
+    layout: str,
+) -> None:
+    import pystar._registration_equivalence as equivalence_module
+
+    if layout == "contiguous":
+        baseline = np.arange(48, dtype=np.float32).reshape(3, 2, 2, 4)
+    elif layout == "last_axis_stride":
+        owner = np.arange(96, dtype=np.float32).reshape(3, 2, 2, 8)
+        baseline = owner[..., ::2]
+    else:
+        owner = np.arange(48, dtype=np.float32).reshape(3, 2, 2, 4)
+        baseline = owner[..., ::-1]
+    candidate = np.array(baseline, dtype=np.float32, order="C")
+    chunk_limit = 8
+    observed_chunk_sizes: list[int] = []
+    original_subtract = equivalence_module.np.subtract
+
+    def record_subtract(left: Any, right: Any, **kwargs: Any) -> Any:
+        observed_chunk_sizes.append(int(left.size))
+        return original_subtract(left, right, **kwargs)
+
+    monkeypatch.setattr(
+        equivalence_module, "_ARRAY_COMPARISON_CHUNK_ELEMENTS", chunk_limit
+    )
+    monkeypatch.setattr(equivalence_module.np, "subtract", record_subtract)
+
+    result = compare_flow_arrays(baseline, candidate)
+
+    assert result.passed is True
+    assert len(observed_chunk_sizes) > 1
+    assert max(observed_chunk_sizes) <= chunk_limit
+    assert sum(observed_chunk_sizes) == baseline.size
+
+
+def test_compare_flow_arrays_preserves_nonfinite_and_raw_byte_semantics() -> None:
+    baseline_owner = np.arange(48, dtype=np.float32).reshape(3, 2, 2, 4)
+    baseline = baseline_owner[..., ::2]
+    candidate = np.array(baseline, dtype=np.float32, order="C")
+    baseline[0, 0, 0, 0] = np.nan
+    candidate[0, 0, 0, 0] = np.nan
+    baseline[1, 0, 0, 0] = np.inf
+    candidate[1, 0, 0, 0] = np.inf
+
+    equivalent = compare_flow_arrays(baseline, candidate)
+
+    assert equivalent.passed is True
+    assert equivalent.hash_equal is True
+    assert equivalent.finite_mask_equal is True
+    assert equivalent.max_abs_diff == 0.0
+
+    candidate[2, 0, 0, 0] = -np.inf
+    drifted = compare_flow_arrays(baseline, candidate)
+
+    assert drifted.passed is False
+    assert drifted.hash_equal is False
+    assert drifted.finite_mask_equal is False
+    assert drifted.max_abs_diff is not None
+    assert np.isinf(drifted.max_abs_diff)
+
+
+def test_compare_flow_arrays_preserves_non_native_endian_and_signed_zero() -> None:
+    dtype = np.dtype(">f4" if np.little_endian else "<f4")
+    baseline = np.asarray([0.0, -0.0, 1.25, -2.5], dtype=dtype)
+    candidate = np.array(baseline, dtype=dtype, order="C")
+
+    equivalent = compare_flow_arrays(baseline, candidate)
+
+    assert equivalent.passed is True
+    assert equivalent.hash_equal is True
+    assert equivalent.max_abs_diff == 0.0
+
+    candidate[0] = np.asarray(-0.0, dtype=dtype)
+    drifted = compare_flow_arrays(baseline, candidate)
+
+    assert drifted.passed is False
+    assert drifted.hash_equal is False
+    assert drifted.max_abs_diff == 0.0
+
+
+def test_compare_flow_arrays_avoids_float32_subtraction_overflow() -> None:
+    baseline = np.asarray([np.finfo(np.float32).max], dtype=np.float32)
+    candidate = np.asarray([-np.finfo(np.float32).max], dtype=np.float32)
+
+    result = compare_flow_arrays(baseline, candidate)
+
+    assert result.passed is False
+    assert result.max_abs_diff == pytest.approx(2.0 * float(np.finfo(np.float32).max))
 
 
 def test_identical_tile_flows_pass_and_candidate_order_is_normalized() -> None:
@@ -422,6 +549,42 @@ def _write_transform_bundle(
     }
     np.save(manifest_path, np.asarray(payload, dtype=object))
     return manifest_path
+
+
+def test_transform_artifact_comparison_memory_maps_dense_sidecars(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pystar._registration_equivalence as equivalence_module
+
+    flow = np.zeros((3, *FULL_SHAPE_ZYX), dtype=np.float32)
+    _write_transform_bundle(tmp_path / "baseline", flow=flow)
+    _write_transform_bundle(tmp_path / "candidate", flow=flow)
+    original_load = equivalence_module.np.load
+    sidecar_loads: list[tuple[Path, str | None]] = []
+
+    def record_load(
+        path: Path,
+        *args: Any,
+        mmap_mode: Literal["r+", "r", "w+", "c"] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        if str(path).endswith("_flow_3d.npy"):
+            sidecar_loads.append((Path(path), mmap_mode))
+        return original_load(path, *args, mmap_mode=mmap_mode, **kwargs)
+
+    monkeypatch.setattr(equivalence_module.np, "load", record_load)
+
+    result = compare_transform_artifacts(
+        tmp_path / "baseline",
+        tmp_path / "candidate",
+        fov_id=FOV_ID,
+        round_id=ROUND_ID,
+    )
+
+    assert result.passed is True
+    assert len(sidecar_loads) == 2
+    assert all(mmap_mode == "r" for _, mmap_mode in sidecar_loads)
 
 
 def test_transform_artifact_comparison_detects_sidecar_and_manifest_semantic_drift(tmp_path: Path) -> None:

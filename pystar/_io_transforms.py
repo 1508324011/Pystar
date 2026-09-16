@@ -125,7 +125,7 @@ def persist_flow_3d_sidecar(
     _ = get_fov_output_structure(base_dir, fov_id)
     transforms_dir = get_transform_manifest_path(base_dir, fov_id).parent
 
-    flow_3d_arr = np.asarray(flow_3d)
+    flow_3d_arr = np.asarray(flow_3d, dtype=np.float32)
     if flow_3d_arr.ndim != 4:
         raise ValueError(
             f"flow_3d for round {round_id} must be 4D [3, Z, Y, X], got shape {flow_3d_arr.shape}"
@@ -336,7 +336,7 @@ def save_transform_manifest(
             manifest_payload[round_id] = round_payload
             continue
 
-        flow_3d_arr = np.asarray(flow_3d)
+        flow_3d_arr = np.asarray(flow_3d, dtype=np.float32)
         if flow_3d_arr.ndim != 4:
             raise ValueError(
                 f"flow_3d for round {round_id} must be 4D [3, Z, Y, X], got shape {flow_3d_arr.shape}"

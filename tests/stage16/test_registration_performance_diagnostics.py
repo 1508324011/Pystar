@@ -31,6 +31,7 @@ from pystar.registration import (
     _mean_abs_displacement_bounded,
     _run_tiled_native_demons_registration,
     apply_warp_field_3d,
+    register_local_bspline,
     register_local_demons_3d,
 )
 from pystar.tiling import build_yx_tile_layout, extract_tile, stitch_tiles
@@ -216,7 +217,101 @@ def test_materialize_sitk_displacement_field_zyx_preserves_dtype_and_owns_canoni
     np.testing.assert_array_equal(flow[2], field[..., 0])
 
 
-def _install_fake_simpleitk_demons(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_native_bspline_preserves_float64_sitk_output_during_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pystar.registration as registration_module
+
+    class FakeImage:
+        def __init__(self, array: NDArray[np.generic]) -> None:
+            self.array = np.asarray(array)
+
+        def SetSpacing(self, spacing: list[float]) -> None:
+            del spacing
+
+    class FakeRegistrationMethod:
+        def SetMetricAsCorrelation(self) -> None:
+            pass
+
+        def SetOptimizerAsLBFGSB(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def SetInitialTransform(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def SetInterpolator(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def SetShrinkFactorsPerLevel(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def SetSmoothingSigmasPerLevel(self, **kwargs: Any) -> None:
+            del kwargs
+
+        def SetSmoothingSigmasAreSpecifiedInPhysicalUnits(
+            self, *args: Any, **kwargs: Any
+        ) -> None:
+            del args, kwargs
+
+        def Execute(self, *args: Any, **kwargs: Any) -> object:
+            del args, kwargs
+            return object()
+
+    class FakeDisplacementFieldFilter:
+        def SetReferenceImage(self, image: FakeImage) -> None:
+            del image
+
+        def Execute(self, transform: object) -> FakeImage:
+            del transform
+            field = np.zeros((2, 3, 2), dtype=np.float64)
+            field[..., 0] = 1.25
+            field[..., 1] = -2.5
+            return FakeImage(field)
+
+    monkeypatch.setattr(
+        registration_module.sitk,
+        "GetImageFromArray",
+        lambda array, *args, **kwargs: FakeImage(np.asarray(array)),
+    )
+    monkeypatch.setattr(
+        registration_module.sitk,
+        "BSplineTransformInitializer",
+        lambda *args, **kwargs: object(),
+    )
+    monkeypatch.setattr(
+        registration_module.sitk,
+        "ImageRegistrationMethod",
+        FakeRegistrationMethod,
+    )
+    monkeypatch.setattr(
+        registration_module.sitk,
+        "TransformToDisplacementFieldFilter",
+        FakeDisplacementFieldFilter,
+    )
+    monkeypatch.setattr(
+        registration_module.sitk,
+        "GetArrayFromImage",
+        lambda image: np.array(image.array, copy=True),
+    )
+
+    flow = register_local_bspline(
+        np.zeros((2, 3), dtype=np.float32),
+        np.ones((2, 3), dtype=np.float32),
+        None,
+        SimpleNamespace(grid_spacing=50, num_iter=1),
+    )
+
+    assert flow is not None
+    assert flow.dtype == np.float64
+    np.testing.assert_array_equal(flow[0], np.full((2, 3), -2.5, dtype=np.float64))
+    np.testing.assert_array_equal(flow[1], np.full((2, 3), 1.25, dtype=np.float64))
+
+
+def _install_fake_simpleitk_demons(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    output_dtype: np.dtype = np.dtype(np.float32),
+) -> None:
     import pystar.registration as registration_module
 
     class FakeImage:
@@ -240,15 +335,31 @@ def _install_fake_simpleitk_demons(monkeypatch: pytest.MonkeyPatch) -> None:
 
         def Execute(self, fixed: FakeImage, moving: FakeImage) -> FakeImage:
             del moving
-            field = np.zeros((*fixed.array.shape, 3), dtype=np.float32)
-            field[..., 0] = np.float32(1.0)
-            field[..., 1] = np.float32(2.0)
-            field[..., 2] = np.float32(3.0)
+            field = np.zeros((*fixed.array.shape, 3), dtype=output_dtype)
+            field[..., 0] = 1.0
+            field[..., 1] = 2.0
+            field[..., 2] = 3.0
             return FakeImage(field)
 
     monkeypatch.setattr(registration_module.sitk, "GetImageFromArray", lambda array, *args, **kwargs: FakeImage(array))
     monkeypatch.setattr(registration_module.sitk, "GetArrayViewFromImage", lambda image: image.array)
     monkeypatch.setattr(registration_module.sitk, "DemonsRegistrationFilter", FakeDemonsRegistrationFilter)
+
+
+def test_native_demons_preserves_float64_sitk_output_during_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_fake_simpleitk_demons(monkeypatch, output_dtype=np.dtype(np.float64))
+
+    flow = register_local_demons_3d(
+        np.zeros((2, 3, 4), dtype=np.float32),
+        np.ones((2, 3, 4), dtype=np.float32),
+        SimpleNamespace(num_iter=2, smoothing_sigma=0.5),
+    )
+
+    assert flow is not None
+    assert flow.dtype == np.float64
+    np.testing.assert_array_equal(flow[0], np.full((2, 3, 4), 3.0, dtype=np.float64))
 
 
 def test_native_demons_pre_peak_profile_is_default_off(monkeypatch: pytest.MonkeyPatch) -> None:

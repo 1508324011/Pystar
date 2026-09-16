@@ -20,6 +20,7 @@ from pystar.io import (
     get_fov_output_structure,
     load_transform_manifest,
     materialize_round_transform_entry,
+    persist_flow_3d_sidecar,
     save_transform_manifest,
 )
 from pystar.mining import SignalMiner
@@ -573,6 +574,38 @@ def test_transform_manifest_public_io_preserves_legacy_shape_and_eager_lazy_flow
         _provenance_payload(cast(ManifestPayload, eager_loaded))["release_contract"]
         == provenance["release_contract"]
     )
+
+
+def test_direct_flow_sidecar_persistence_canonicalizes_float64_to_float32(
+    tmp_path: Path,
+) -> None:
+    flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float64).reshape(3, 2, 4, 4)
+
+    descriptor = persist_flow_3d_sidecar(tmp_path, FOV_ID, 2, flow_3d)
+    sidecar_path = (
+        get_fov_output_structure(tmp_path, FOV_ID)["transforms"] / descriptor["path"]
+    )
+    persisted = np.load(sidecar_path, allow_pickle=False, mmap_mode="r")
+
+    assert descriptor["dtype"] == "float32"
+    assert persisted.dtype == np.float32
+    np.testing.assert_array_equal(persisted, flow_3d.astype(np.float32))
+
+
+def test_transform_manifest_canonicalizes_float64_flow_3d_to_float32_on_save(
+    tmp_path: Path,
+) -> None:
+    flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float64).reshape(3, 2, 4, 4)
+
+    _ = save_transform_manifest(
+        tmp_path, FOV_ID, _build_transform_bundle(cast(Any, flow_3d))
+    )
+
+    loaded = cast(ManifestPayload, load_transform_manifest(tmp_path, FOV_ID))
+    loaded_flow_3d = _round_entry(loaded, 2)["flow_3d"]
+    assert isinstance(loaded_flow_3d, np.memmap)
+    assert loaded_flow_3d.dtype == np.float32
+    np.testing.assert_array_equal(loaded_flow_3d, flow_3d.astype(np.float32))
 
 
 def test_explicit_global_only_manifest_round_trip_preserves_release_contract(

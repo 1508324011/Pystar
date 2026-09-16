@@ -161,20 +161,42 @@ def _sha256_bytes(payload: bytes) -> str:
     return f"sha256:{hashlib.sha256(payload).hexdigest()}"
 
 
-def hash_array_bytes(array: Any) -> str:
-    """Return a raw byte hash for an array without changing its values."""
+_ARRAY_COMPARISON_CHUNK_ELEMENTS = 1_048_576
 
-    arr = np.ascontiguousarray(np.asarray(array))
-    return _sha256_bytes(arr.tobytes(order="C"))
+
+def _iter_array_chunks(arr: NDArray[Any]) -> np.nditer:
+    return np.nditer(
+        arr,
+        flags=["external_loop", "buffered", "zerosize_ok"],
+        op_flags=cast(Any, [["readonly", "contig"]]),
+        order="C",
+        buffersize=_ARRAY_COMPARISON_CHUNK_ELEMENTS,
+    )
+
+
+def hash_array_bytes(array: Any) -> str:
+    """Return a raw byte hash without materializing the full array as bytes."""
+
+    arr = np.asarray(array)
+    digest = hashlib.sha256()
+    for raw_chunk in _iter_array_chunks(arr):
+        chunk = cast(NDArray[Any], raw_chunk)
+        digest.update(cast(Any, chunk.view(np.uint8)))
+    return f"sha256:{digest.hexdigest()}"
 
 
 def _array_finite_counts(arr: NDArray[Any]) -> tuple[int, int, int]:
     if not np.issubdtype(arr.dtype, np.number):
         raise ValueError(f"flow array dtype must be numeric, got {arr.dtype}")
-    finite = np.isfinite(arr)
-    nan = np.isnan(arr)
-    inf = np.isinf(arr)
-    return int(finite.sum()), int(nan.sum()), int(inf.sum())
+    finite_count = 0
+    nan_count = 0
+    inf_count = 0
+    for raw_chunk in _iter_array_chunks(arr):
+        chunk = cast(NDArray[Any], raw_chunk)
+        finite_count += int(np.count_nonzero(np.isfinite(chunk)))
+        nan_count += int(np.count_nonzero(np.isnan(chunk)))
+        inf_count += int(np.count_nonzero(np.isinf(chunk)))
+    return finite_count, nan_count, inf_count
 
 
 @dataclass(frozen=True)
@@ -198,9 +220,9 @@ class FlowArrayFingerprint:
 
 
 def fingerprint_flow_array(array: Any) -> FlowArrayFingerprint:
-    """Fingerprint one local-flow array while preserving raw dtype/bytes."""
+    """Fingerprint one local-flow array without materializing a full-size copy."""
 
-    arr = np.ascontiguousarray(np.asarray(array))
+    arr = np.asarray(array)
     finite_count, nan_count, inf_count = _array_finite_counts(arr)
     return FlowArrayFingerprint(
         shape=tuple(int(value) for value in arr.shape),
@@ -238,6 +260,42 @@ class FlowArrayDiff:
         }
 
 
+def _bounded_flow_array_metrics(
+    baseline: NDArray[Any],
+    candidate: NDArray[Any],
+) -> tuple[bool, float]:
+    if baseline.size == 0:
+        return True, 0.0
+
+    finite_mask_equal = True
+    max_abs_diff = 0.0
+    observed_non_nan_difference = False
+    chunks = np.nditer(
+        (baseline, candidate),
+        flags=["external_loop", "buffered", "zerosize_ok"],
+        op_flags=cast(Any, [["readonly", "contig"], ["readonly", "contig"]]),
+        order="C",
+        buffersize=_ARRAY_COMPARISON_CHUNK_ELEMENTS,
+    )
+    for baseline_chunk, candidate_chunk in chunks:
+        if finite_mask_equal and not np.array_equal(
+            np.isfinite(baseline_chunk), np.isfinite(candidate_chunk)
+        ):
+            finite_mask_equal = False
+        with np.errstate(invalid="ignore", over="ignore"):
+            difference = np.abs(
+                np.subtract(baseline_chunk, candidate_chunk, dtype=np.float64)
+            )
+        non_nan = ~np.isnan(difference)
+        if np.any(non_nan):
+            observed_non_nan_difference = True
+            max_abs_diff = max(max_abs_diff, float(np.max(difference[non_nan])))
+
+    if not observed_non_nan_difference:
+        return finite_mask_equal, float("nan")
+    return finite_mask_equal, round(max_abs_diff, 12)
+
+
 def compare_flow_arrays(
     baseline: Any,
     candidate: Any,
@@ -273,28 +331,29 @@ def compare_flow_arrays(
     max_abs_diff: float | None = None
 
     if not shape_equal:
-        differences.append(f"{label} shape mismatch: {baseline_fp.shape} != {candidate_fp.shape}")
+        differences.append(
+            f"{label} shape mismatch: {baseline_fp.shape} != {candidate_fp.shape}"
+        )
     if not dtype_equal:
-        differences.append(f"{label} dtype mismatch: {baseline_fp.dtype!r} != {candidate_fp.dtype!r}")
+        differences.append(
+            f"{label} dtype mismatch: {baseline_fp.dtype!r} != {candidate_fp.dtype!r}"
+        )
 
     if shape_equal:
-        baseline_finite = np.isfinite(baseline_arr)
-        candidate_finite = np.isfinite(candidate_arr)
-        finite_mask_equal = bool(np.array_equal(baseline_finite, candidate_finite))
+        finite_mask_equal, max_abs_diff = _bounded_flow_array_metrics(
+            baseline_arr, candidate_arr
+        )
         if not finite_mask_equal:
             differences.append(f"{label} finite mask mismatch")
-        if baseline_arr.size == 0:
-            max_abs_diff = 0.0
-        else:
-            diff = np.abs(baseline_arr.astype(np.float64, copy=False) - candidate_arr.astype(np.float64, copy=False))
-            max_abs_diff = round(float(np.nanmax(diff)), 12)
-        if max_abs_diff is not None and (not math.isfinite(max_abs_diff) or max_abs_diff > max_abs_diff_allowed):
+        if not math.isfinite(max_abs_diff) or max_abs_diff > max_abs_diff_allowed:
             differences.append(
                 f"{label} max_abs_diff {max_abs_diff} exceeds allowed {max_abs_diff_allowed}"
             )
 
     if not hash_equal:
-        differences.append(f"{label} raw byte hash mismatch: {baseline_fp.sha256} != {candidate_fp.sha256}")
+        differences.append(
+            f"{label} raw byte hash mismatch: {baseline_fp.sha256} != {candidate_fp.sha256}"
+        )
 
     passed = (
         shape_equal
@@ -1180,8 +1239,8 @@ def compare_transform_artifacts(
             descriptor_differences.append(f"candidate sidecar missing: {candidate_sidecar}")
         if baseline_sidecar.exists() and candidate_sidecar.exists():
             sidecar_flow_diff = compare_flow_arrays(
-                np.load(baseline_sidecar, allow_pickle=False),
-                np.load(candidate_sidecar, allow_pickle=False),
+                np.load(baseline_sidecar, allow_pickle=False, mmap_mode="r"),
+                np.load(candidate_sidecar, allow_pickle=False, mmap_mode="r"),
                 label="flow_3d sidecar",
             )
             descriptor_differences.extend(sidecar_flow_diff.differences)
