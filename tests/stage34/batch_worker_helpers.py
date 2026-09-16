@@ -8,9 +8,8 @@ from typing import cast
 
 import pytest
 
-from pystar.infrastructure import ExperimentConfig, SampleTask
-
 import scripts.batch_pystar as batch_pystar
+from pystar.infrastructure import ExperimentConfig, SampleTask
 
 
 class WorkerDataset:
@@ -191,26 +190,12 @@ def install_worker_fakes(
             recorder.stages.append(("preprocessing", fov_id))
             return result
 
-    class RecordingImageLoader:
-        def __init__(
-            self,
-            config: SimpleNamespace,
-            *,
-            raw_path_overrides=None,
-        ) -> None:
-            self.config = config
-            self.raw_path_overrides = raw_path_overrides or {}
-            recorder.loader_override_keys.append(tuple(sorted(self.raw_path_overrides)))
-
-        def load_fov(self, fov_id: int) -> str:
-            return f"loaded-{fov_id}"
-
     class RecordingRegistrationEngine:
         def __init__(self, config: SimpleNamespace, matlab_session_owner=None) -> None:
             self.config = config
             self.matlab_session_owner = matlab_session_owner
 
-        def register_fov(self, data_xr: str, fov_id: int) -> None:
+        def register_fov(self, fov_id: int) -> None:
             recorder.provider_owner_by_stage.append(
                 ("registration", owner_label(self.matlab_session_owner))
             )
@@ -270,7 +255,6 @@ def install_worker_fakes(
         monkeypatch.setattr(batch_pystar, "DataSanitizer", RecordingRealSanitizer)
     else:
         monkeypatch.setattr(batch_pystar, "DataSanitizer", RecordingSanitizer)
-    monkeypatch.setattr(batch_pystar, "ImageLoader", RecordingImageLoader)
     monkeypatch.setattr(batch_pystar, "RegistrationEngine", RecordingRegistrationEngine)
     monkeypatch.setattr(batch_pystar, "SpotFinder", RecordingSpotFinder)
     monkeypatch.setattr(batch_pystar, "SignalMiner", RecordingSignalMiner)

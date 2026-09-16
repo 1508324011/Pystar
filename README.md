@@ -5,6 +5,7 @@ PyStar 是一个面向空间转录组图像处理的 Python 管道，覆盖从�
 ## 当前支持状态
 
 ### 受支持
+
 - Python-native PyStar 预处理、配准、Spot finding、信号提取与解码流程
 - 当前推荐的 native spot finding baseline（`algorithm: peak_local_max`）
 - 本次同步纳入的非 MATLAB 运行时改进
@@ -12,6 +13,7 @@ PyStar 是一个面向空间转录组图像处理的 Python 管道，覆盖从�
 - 基于合同验证的 MATLAB provider 路线：当 MATLAB runtime manifest、entrypoint、transform manifest、适用轮次的 `flow_3d` sidecar、field semantics、scope metadata 与 spot/intensity schema 均通过 fail-loud 校验时，MATLAB preprocessing/registration/spot finding/extraction 可用于 release-valid `image_warp` provenance。
 
 ### 仍需注意
+
 - Python-native 示例仍是默认入口；MATLAB-backed 路线需要用户显式配置 `provider: matlab` 并准备可用的 MATLAB Engine 与仓库内 runtime 资源。
 - `coordinate_mapping` 仍是 legacy diagnostic 路线，不随 MATLAB provider 的 `image_warp` 合同提升而变成 release-valid。
 - MATLAB provider 不做静默 fallback：MATLAB runtime、entrypoint、sidecar 或输出 schema 不满足合同时会直接失败，而不是自动回退到 native provider。
@@ -57,6 +59,12 @@ cp config/experiment_config.yaml my_config.yaml
 ```
 
 运行前至少修改四类配置：原始数据路径、命名 sample 的 Position 列表、码本路径和输出路径。
+同一输出目录只用于一次固定配置的运行；运行中不修改配置或原始输入，也不向同一输出目录重叠提交。
+系统不生成配置摘要或做运行中配置版本比对。
+
+sample 校准的临时 workspace 在 reducer 终态后由独立 `afterany` 清理作业回收，
+覆盖 Python `finally` 无法执行的硬终止情形；清理提交失败会重试一次并停止后续 worker 提交。
+若重试也失败，日志会标明需要手工清理的 sample 与 invocation。
 
 ```yaml
 dataset:
@@ -234,8 +242,6 @@ from pystar.registration import RegistrationEngine
 from pystar.spot_finding import SpotFinder
 from pystar.mining import SignalMiner
 from pystar.decoding import Decoder
-from pystar.io import ImageLoader
-
 cfg = load_config("my_config.yaml")
 
 position_id = cfg.dataset.sample_tasks[0].position_id
@@ -244,11 +250,8 @@ fov_id = position_id
 sanitizer = DataSanitizer(cfg)
 sanitizer.sanitize_fov(fov_id)
 
-loader = ImageLoader(cfg)
-data = loader.load_fov(fov_id)
-
 reg_engine = RegistrationEngine(cfg)
-reg_engine.register_fov(data, fov_id)
+reg_engine.register_fov(fov_id)
 
 finder = SpotFinder(cfg)
 finder.find_spots_in_fov(fov_id)
@@ -317,6 +320,7 @@ repo-root/
 ## 依赖
 
 核心运行依赖包括：
+
 - numpy
 - pandas
 - scipy
@@ -331,6 +335,7 @@ repo-root/
 - opencv-python-headless
 
 可选/按需依赖：
+
 - cupy / dask-cuda（GPU 相关实验）
 - spotiflow（特定 spot-finding 算法）
 - MATLAB Engine for Python（仅在显式启用 MATLAB provider 时需要）
@@ -338,12 +343,14 @@ repo-root/
 ## MATLAB 相关说明
 
 仓库内包含以下 MATLAB 相关资源：
+
 - `pystar/matlab_*.py`
 - `matlab_runtime/`
 - `scripts/check_matlab_engine.py`
 - `sitecustomize.py`
 
 这些内容用于**开发、验证和兼容性工作**。当前发布说明下：
+
 - 它们可以通过 PyStar provider seam 被调用
 - 它们不是默认路径，需要显式配置 MATLAB provider
 - 它们的 release-valid 状态由 runtime manifest、transform artifact、sidecar、field semantics、scope metadata 和 schema 合同决定

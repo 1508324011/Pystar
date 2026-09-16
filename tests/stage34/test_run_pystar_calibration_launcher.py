@@ -3,14 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from launcher_test_helpers import (
     build_launcher_fixture,
     run_launcher,
     run_preparation,
     split_logged_argv,
 )
-
 
 PLAN_NONE = "PLAN\t1\tnone\t3\t2"
 PLAN_POSITION = "PLAN\t1\tposition\t3\t2"
@@ -86,11 +84,13 @@ def test_controller_submits_shard_array_reducer_then_worker(
 
     assert result.returncode == 0
     argvs = _sbatch_argvs(fixture)
-    assert len(argvs) == 5
+    assert len(argvs) == 6
+    assert "--dependency=afterany:81004" in argvs[4]
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 5)
     assert "--dependency=afterok:81001" in argvs[1]
     assert "--dependency=afternotok:81002" in argvs[2]
     assert "--dependency=afterok:81002" in argvs[3]
-    assert "--dependency=afterok:81001:81004" in argvs[4]
+    assert "--dependency=afterok:81001:81004" in argvs[5]
     assert "#SBATCH --array=1-2%4" in _submission(fixture, 2)
     assert '--shard-id "$SLURM_ARRAY_TASK_ID"' in _submission(fixture, 2)
     assert "--invocation-id slurm-81001" in _submission(fixture, 2)
@@ -102,7 +102,7 @@ def test_controller_submits_shard_array_reducer_then_worker(
     assert "sample_calibration_jobs.py reduce" in _submission(fixture, 4)
     assert "--invocation-id slurm-81001" in _submission(fixture, 4)
     assert "--run-id" not in _submission(fixture, 4)
-    assert "scripts/batch_pystar.py" in _submission(fixture, 5)
+    assert "scripts/batch_pystar.py" in _submission(fixture, 6)
 
 
 def test_controller_preserves_sample_order_for_multiple_calibrations(
@@ -112,23 +112,26 @@ def test_controller_preserves_sample_order_for_multiple_calibrations(
 
     assert result.returncode == 0
     argvs = _sbatch_argvs(fixture)
-    assert len(argvs) == 8
+    assert len(argvs) == 10
     assert "--dependency=afterok:81001" in argvs[1]
     assert "--dependency=afternotok:81002" in argvs[2]
     assert "--dependency=afterok:81002" in argvs[3]
-    assert "--dependency=afterok:81001" in argvs[4]
-    assert "--dependency=afternotok:81005" in argvs[5]
-    assert "--dependency=afterok:81005" in argvs[6]
-    assert "--dependency=afterok:81001:81004:81007" in argvs[7]
+    assert "--dependency=afterany:81004" in argvs[4]
+    assert "--dependency=afterok:81001" in argvs[5]
+    assert "--dependency=afternotok:81006" in argvs[6]
+    assert "--dependency=afterok:81006" in argvs[7]
+    assert "--dependency=afterany:81008" in argvs[8]
+    assert "--dependency=afterok:81001:81004:81008" in argvs[9]
     assert "--sample sample_a" in _submission(fixture, 2)
     assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 3)
     assert "--sample sample_a" in _submission(fixture, 3)
     assert "--invocation-id slurm-81001" in _submission(fixture, 3)
-    assert "--sample sample_b" in _submission(fixture, 5)
-    assert "--invocation-id slurm-81001" in _submission(fixture, 5)
-    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 6)
     assert "--sample sample_b" in _submission(fixture, 6)
     assert "--invocation-id slurm-81001" in _submission(fixture, 6)
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 7)
+    assert "--sample sample_b" in _submission(fixture, 7)
+    assert "--invocation-id slurm-81001" in _submission(fixture, 7)
+    assert "--sample sample_b" in _submission(fixture, 9)
 
 
 def test_controller_rejects_legacy_plan_action_column_before_children(
@@ -166,8 +169,8 @@ def test_calibration_resource_controls_are_separate_from_worker_controls(
     assert "#SBATCH --array=1-3%5" in _submission(fixture, 2)
     assert "--positions-per-shard 3" in _submission(fixture, 2)
     assert "#SBATCH --cpus-per-task=2" in _submission(fixture, 4)
-    assert "#SBATCH --cpus-per-task=4" in _submission(fixture, 5)
-    assert "#SBATCH --array=1-9%128" in _submission(fixture, 5)
+    assert "#SBATCH --cpus-per-task=4" in _submission(fixture, 6)
+    assert "#SBATCH --array=1-9%128" in _submission(fixture, 6)
 
 
 @pytest.mark.parametrize("plan_output", ("bad", "PLAN\t1\tsample\t3\t1"))
@@ -206,7 +209,7 @@ def test_controller_stops_before_children_on_codebook_failure(
 
 @pytest.mark.parametrize(
     ("failing_call", "expected_submissions"),
-    ((2, 2), (3, 4), (4, 5), (5, 5)),
+    ((2, 2), (3, 4), (4, 5), (5, 6), (6, 6)),
 )
 def test_controller_stops_on_child_sbatch_failure(
     tmp_path: Path,
@@ -277,17 +280,32 @@ def test_worker_submission_failure_keeps_pre_scheduled_cleanup(
     fixture, result = _prepare_with_plan(
         tmp_path,
         PLAN_ONE_SAMPLE,
-        sbatch_fail_on=5,
+        sbatch_fail_on=6,
     )
 
     assert result.returncode != 0
     argvs = _sbatch_argvs(fixture)
-    assert len(argvs) == 5
+    assert len(argvs) == 6
     assert "--dependency=afternotok:81002" in argvs[2]
     assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 3)
+    assert "--dependency=afterany:81004" in argvs[4]
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 5)
 
 
-@pytest.mark.parametrize("invalid_call", (2, 3, 4, 5))
+def test_reducer_cleanup_submission_failure_retries_and_prevents_worker(
+    tmp_path: Path,
+) -> None:
+    fixture, result = _prepare_with_plan(tmp_path, PLAN_ONE_SAMPLE, sbatch_fail_on=5)
+    assert result.returncode != 0
+    argvs = _sbatch_argvs(fixture)
+    assert len(argvs) == 6
+    assert "--dependency=afterany:81004" in argvs[4]
+    assert "--dependency=afterany:81004" in argvs[5]
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 6)
+    assert "scripts/batch_pystar.py" not in _submission(fixture, 6)
+
+
+@pytest.mark.parametrize("invalid_call", (2, 3, 4, 5, 6))
 def test_controller_rejects_invalid_child_job_id(
     tmp_path: Path,
     invalid_call: int,

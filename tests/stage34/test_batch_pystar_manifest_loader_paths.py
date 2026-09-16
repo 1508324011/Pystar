@@ -8,10 +8,10 @@ from typing import Any
 import numpy as np
 import pytest
 import tifffile
-
 from clip_normalize_datasanitizer_helpers import config, normalizer, write_raw
-from pystar.io import ImageLoader
+
 import scripts.batch_pystar as batch_pystar
+from pystar.io import ImageLoader
 
 
 class FakeLogger:
@@ -97,8 +97,9 @@ def test_sample_shared_exact_path_pins_preprocessing_and_registration_after_new_
         def __init__(self, config: Any, matlab_session_owner: Any = None) -> None:
             self.config = config
 
-        def register_fov(self, data_xr: Any, fov_id: int) -> None:
-            registered_pixels.append(np.asarray(data_xr.sel(round=1, channel=0).values))
+        def register_fov(self, fov_id: int) -> None:
+            clean_path = ImageLoader(self.config).get_clean_path(fov_id, 1, 0)
+            registered_pixels.append(tifffile.imread(clean_path))
             stages.append(("registration", fov_id))
 
     class RecordingSpotFinder:
@@ -157,12 +158,10 @@ def test_sample_shared_exact_path_pins_preprocessing_and_registration_after_new_
         ("signal_extraction", 1),
         ("decoding", 1),
     ]
-    np.testing.assert_array_equal(registered_pixels[0], selected_raw)
     clean_path = ImageLoader(cfg).get_clean_path(1, 1, 0)
-    np.testing.assert_array_equal(
-        tifffile.imread(clean_path),
-        np.array(
-            [[[0, 36], [73, 109]], [[146, 182], [219, 255]]],
-            dtype=np.uint8,
-        ),
+    expected_clean = np.array(
+        [[[0, 36], [73, 109]], [[146, 182], [219, 255]]],
+        dtype=np.uint8,
     )
+    np.testing.assert_array_equal(registered_pixels[0], expected_clean)
+    np.testing.assert_array_equal(tifffile.imread(clean_path), expected_clean)

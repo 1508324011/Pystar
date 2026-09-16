@@ -25,34 +25,34 @@ require_positive_integer() {
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --config|--cpus-per-fov|--matlab-local-workers|--batch-fov|--calibration-cpus-per-task|--calibration-positions-per-shard|--calibration-max-concurrent-per-sample)
-            if [[ $# -lt 2 ]]; then
-                echo "Error: $1 requires a value"
-                exit 1
-            fi
-            case "$1" in
-                --config) CONFIG_FILE="$2" ;;
-                --cpus-per-fov) CPUS_PER_FOV="$2" ;;
-                --matlab-local-workers) MATLAB_LOCAL_WORKERS="$2" ;;
-                --batch-fov) Batch_FOV="$2" ;;
-                --calibration-cpus-per-task) CALIBRATION_CPUS_PER_TASK="$2" ;;
-                --calibration-positions-per-shard) CALIBRATION_POSITIONS_PER_SHARD="$2" ;;
-                --calibration-max-concurrent-per-sample) CALIBRATION_MAX_CONCURRENT_PER_SAMPLE="$2" ;;
-            esac
-            shift 2
-            ;;
-        --sample)
-            if [[ $# -lt 2 ]]; then
-                echo "Error: --sample requires a sample_id"
-                exit 1
-            fi
-            SAMPLE_ID="$2"
-            shift 2
-            ;;
-        *)
-            echo "Error: Unknown option: $1"
+    --config | --cpus-per-fov | --matlab-local-workers | --batch-fov | --calibration-cpus-per-task | --calibration-positions-per-shard | --calibration-max-concurrent-per-sample)
+        if [[ $# -lt 2 ]]; then
+            echo "Error: $1 requires a value"
             exit 1
-            ;;
+        fi
+        case "$1" in
+        --config) CONFIG_FILE="$2" ;;
+        --cpus-per-fov) CPUS_PER_FOV="$2" ;;
+        --matlab-local-workers) MATLAB_LOCAL_WORKERS="$2" ;;
+        --batch-fov) Batch_FOV="$2" ;;
+        --calibration-cpus-per-task) CALIBRATION_CPUS_PER_TASK="$2" ;;
+        --calibration-positions-per-shard) CALIBRATION_POSITIONS_PER_SHARD="$2" ;;
+        --calibration-max-concurrent-per-sample) CALIBRATION_MAX_CONCURRENT_PER_SAMPLE="$2" ;;
+        esac
+        shift 2
+        ;;
+    --sample)
+        if [[ $# -lt 2 ]]; then
+            echo "Error: --sample requires a sample_id"
+            exit 1
+        fi
+        SAMPLE_ID="$2"
+        shift 2
+        ;;
+    *)
+        echo "Error: Unknown option: $1"
+        exit 1
+        ;;
     esac
 done
 
@@ -108,7 +108,7 @@ submit_sample_cleanup_job() {
     local dependency="$2"
     local cleanup_command=""
     cleanup_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py cleanup$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID")"
-    submit_job "sample calibration cleanup" --dependency="$dependency" << EOF
+    submit_job "sample calibration cleanup" --dependency="$dependency" <<EOF
 #!/bin/bash
 #SBATCH -J pystar_calib_clean
 #SBATCH -o logs/pystar/%x.%j.out
@@ -129,7 +129,8 @@ EOF
 
 cd "$REPO_ROOT"
 mkdir -p logs/pystar
-MATLAB_PARALLEL_INFO=$("${PIXIRUN[@]}" python - "$CONFIG_FILE" <<'PY'
+MATLAB_PARALLEL_INFO=$(
+    "${PIXIRUN[@]}" python - "$CONFIG_FILE" <<'PY'
 import sys
 
 import yaml
@@ -143,7 +144,7 @@ enabled = raw_enabled.strip().lower() in {"1", "true", "yes", "on"} if isinstanc
 print(f"{1 if enabled else 0} {int(parallel.get('workers', 2))}")
 PY
 )
-read -r CONFIG_MATLAB_PARALLEL_ENABLED CONFIG_MATLAB_LOCAL_WORKERS <<< "$MATLAB_PARALLEL_INFO"
+read -r CONFIG_MATLAB_PARALLEL_ENABLED CONFIG_MATLAB_LOCAL_WORKERS <<<"$MATLAB_PARALLEL_INFO"
 if [ "$CONFIG_MATLAB_PARALLEL_ENABLED" -eq "1" ] && [ "$CONFIG_MATLAB_LOCAL_WORKERS" -ne "$MATLAB_LOCAL_WORKERS" ]; then
     echo "Error: YAML matlab_local_parallel.workers ($CONFIG_MATLAB_LOCAL_WORKERS) does not match MATLAB_LOCAL_WORKERS ($MATLAB_LOCAL_WORKERS)."
     exit 1
@@ -180,31 +181,31 @@ while IFS=$'\t' read -r record field1 field2 field3 field4 extra; do
         exit 1
     fi
     case "$record" in
-        PLAN)
-            if [[ -n "$extra" || "$field1" != "1" || ! "$field2" =~ ^(none|position|sample)$ || ! "$field3" =~ ^[1-9][0-9]*$ || ! "$field4" =~ ^[1-9][0-9]*$ || "$PLAN_RECORDS" -ne 0 ]]; then
-                echo "Error: malformed sample calibration PLAN line."
-                exit 1
-            fi
-            PLAN_RECORDS=1
-            PLAN_SCOPE="$field2"
-            NUM_JOBS="$field3"
-            PLAN_SAMPLE_COUNT="$field4"
-            ;;
-        SAMPLE)
-            if [[ "$PLAN_RECORDS" -ne 1 || "$PLAN_SCOPE" != "sample" || -n "$extra" || -n "$field4" || -z "$field1" || ! "$field2" =~ ^[1-9][0-9]*$ || ! "$field3" =~ ^[1-9][0-9]*$ ]]; then
-                echo "Error: malformed sample calibration SAMPLE line."
-                exit 1
-            fi
-            SAMPLE_IDS+=("$field1")
-            SAMPLE_TASK_COUNTS+=("$field2")
-            SAMPLE_SHARD_COUNTS+=("$field3")
-            ;;
-        *)
-            echo "Error: unknown sample calibration planner record: $record"
+    PLAN)
+        if [[ -n "$extra" || "$field1" != "1" || ! "$field2" =~ ^(none|position|sample)$ || ! "$field3" =~ ^[1-9][0-9]*$ || ! "$field4" =~ ^[1-9][0-9]*$ || "$PLAN_RECORDS" -ne 0 ]]; then
+            echo "Error: malformed sample calibration PLAN line."
             exit 1
-            ;;
+        fi
+        PLAN_RECORDS=1
+        PLAN_SCOPE="$field2"
+        NUM_JOBS="$field3"
+        PLAN_SAMPLE_COUNT="$field4"
+        ;;
+    SAMPLE)
+        if [[ "$PLAN_RECORDS" -ne 1 || "$PLAN_SCOPE" != "sample" || -n "$extra" || -n "$field4" || -z "$field1" || ! "$field2" =~ ^[1-9][0-9]*$ || ! "$field3" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Error: malformed sample calibration SAMPLE line."
+            exit 1
+        fi
+        SAMPLE_IDS+=("$field1")
+        SAMPLE_TASK_COUNTS+=("$field2")
+        SAMPLE_SHARD_COUNTS+=("$field3")
+        ;;
+    *)
+        echo "Error: unknown sample calibration planner record: $record"
+        exit 1
+        ;;
     esac
-done <<< "$PLAN_OUTPUT"
+done <<<"$PLAN_OUTPUT"
 if [[ "$PLAN_RECORDS" -ne 1 || -z "$PLAN_SCOPE" || -z "$NUM_JOBS" || -z "$PLAN_SAMPLE_COUNT" ]]; then
     echo "Error: sample calibration planner did not emit a PLAN line."
     exit 1
@@ -230,7 +231,8 @@ for index in "${!SAMPLE_IDS[@]}"; do
     sample_id="${SAMPLE_IDS[$index]}"
     shard_count="${SAMPLE_SHARD_COUNTS[$index]}"
     shard_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py shard$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID" --positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD") --shard-id \"\$SLURM_ARRAY_TASK_ID\""
-    if ! calibration_job_id=$(submit_job "sample calibration array" --dependency="afterok:${SLURM_JOB_ID}" << EOF
+    if ! calibration_job_id=$(
+        submit_job "sample calibration array" --dependency="afterok:${SLURM_JOB_ID}" <<EOF
 #!/bin/bash
 #SBATCH -J pystar_calibrate
 #SBATCH -o logs/pystar/%x.%A_%a.out
@@ -251,7 +253,7 @@ export MKL_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 ${shard_command}
 EOF
-); then
+    ); then
         exit 1
     fi
     echo "CALIBRATION_JOB_ID[$sample_id]=$calibration_job_id"
@@ -263,7 +265,8 @@ EOF
     fi
     echo "CLEANUP_JOB_ID[$sample_id]=$cleanup_job_id"
     reduce_command="pixi run --manifest-path env/pixi.toml -e pystar python scripts/sample_calibration_jobs.py reduce$(quote_args --config "$CONFIG_FILE" --sample "$sample_id" --invocation-id "$INVOCATION_ID" --positions-per-shard "$CALIBRATION_POSITIONS_PER_SHARD")"
-    if ! reducer_job_id=$(submit_job "sample calibration reducer" --dependency="afterok:${calibration_job_id}" << EOF
+    if ! reducer_job_id=$(
+        submit_job "sample calibration reducer" --dependency="afterok:${calibration_job_id}" <<EOF
 #!/bin/bash
 #SBATCH -J pystar_calib_reduce
 #SBATCH -o logs/pystar/%x.%j.out
@@ -283,13 +286,24 @@ export MKL_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 ${reduce_command}
 EOF
-); then
+    ); then
         if fallback_cleanup_job_id=$(submit_sample_cleanup_job "$sample_id" "afterany:${calibration_job_id}"); then
             echo "FALLBACK_CLEANUP_JOB_ID[$sample_id]=$fallback_cleanup_job_id"
         fi
         exit 1
     fi
     echo "REDUCER_JOB_ID[$sample_id]=$reducer_job_id"
+    # Python finally cannot run after SIGKILL or node loss. Clean after every
+    # reducer terminal state, independently of worker submission or success.
+    if ! reducer_cleanup_job_id=$(submit_sample_cleanup_job "$sample_id" "afterany:${reducer_job_id}"); then
+        if retry_cleanup_job_id=$(submit_sample_cleanup_job "$sample_id" "afterany:${reducer_job_id}"); then
+            echo "RETRY_CLEANUP_JOB_ID[$sample_id]=$retry_cleanup_job_id"
+        else
+            echo "Error: reducer $reducer_job_id has no terminal cleanup; manual cleanup is required for sample $sample_id, invocation $INVOCATION_ID." >&2
+        fi
+        exit 1
+    fi
+    echo "REDUCER_CLEANUP_JOB_ID[$sample_id]=$reducer_cleanup_job_id"
     REDUCER_JOB_IDS+=("$reducer_job_id")
 done
 
@@ -298,7 +312,8 @@ for reducer_job_id in "${REDUCER_JOB_IDS[@]}"; do
     WORKER_DEPENDENCY+=":${reducer_job_id}"
 done
 WORKER_ARGS_LINE=$(quote_args "${WORKER_EXTRA_ARGS[@]}")
-if ! WORKER_JOB_ID=$(submit_job "worker array" --dependency="$WORKER_DEPENDENCY" << EOF
+if ! WORKER_JOB_ID=$(
+    submit_job "worker array" --dependency="$WORKER_DEPENDENCY" <<EOF
 #!/bin/bash
 #SBATCH -J pystar_batch
 #SBATCH -o logs/pystar/%x.%A_%a.out

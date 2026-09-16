@@ -41,7 +41,7 @@ def test_stage_specs_are_immutable_and_deterministic() -> None:
     )
 
     with pytest.raises(AttributeError):
-        setattr(ordered_specs[0], "stage_id", "other")
+        setattr(ordered_specs[0], "stage_id", "other")  # noqa: B010 - exercise the frozen setter.
 
 
 def test_get_stage_spec_returns_canonical_spec_and_rejects_unknown_ids() -> None:
@@ -51,14 +51,16 @@ def test_get_stage_spec_returns_canonical_spec_and_rejects_unknown_ids() -> None
         stage_id="registration",
         order_index=2,
         display_label="Registration",
-        runner_calls=("ImageLoader.load_fov", "RegistrationEngine.register_fov"),
+        runner_calls=("RegistrationEngine.register_fov",),
     )
 
     with pytest.raises(ValueError, match="unknown stage ID 'unknown_stage'"):
         _ = get_stage_spec("unknown_stage")
 
 
-def test_validate_stage_ids_accepts_canonical_order_and_rejects_drift_duplicates_unknowns() -> None:
+def test_validate_stage_ids_accepts_canonical_order_and_rejects_drift_duplicates_unknowns() -> (
+    None
+):
     canonical_stage_ids = get_ordered_stage_ids()
     assert validate_stage_ids(canonical_stage_ids) == canonical_stage_ids
 
@@ -89,7 +91,9 @@ def test_validate_stage_ids_accepts_canonical_order_and_rejects_drift_duplicates
         )
 
 
-def test_validate_stage_specs_rejects_duplicate_ids_duplicate_order_indices_and_order_drift() -> None:
+def test_validate_stage_specs_rejects_duplicate_ids_duplicate_order_indices_and_order_drift() -> (
+    None
+):
     canonical_specs = get_ordered_stage_specs()
     assert validate_stage_specs(canonical_specs) == canonical_specs
 
@@ -123,7 +127,10 @@ def test_validate_stage_specs_rejects_duplicate_ids_duplicate_order_indices_and_
             )
         )
 
-    with pytest.raises(ValueError, match=r"order drift detected for stage ID 'registration'.*order_index=2.*order_index=20"):
+    with pytest.raises(
+        ValueError,
+        match=r"order drift detected for stage ID 'registration'.*order_index=2.*order_index=20",
+    ):
         _ = validate_stage_specs(
             (
                 canonical_specs[0],
@@ -131,7 +138,7 @@ def test_validate_stage_specs_rejects_duplicate_ids_duplicate_order_indices_and_
                     stage_id="registration",
                     order_index=20,
                     display_label="Registration",
-                    runner_calls=("ImageLoader.load_fov", "RegistrationEngine.register_fov"),
+                    runner_calls=("RegistrationEngine.register_fov",),
                 ),
                 StageSpec(
                     stage_id="spot_finding",
@@ -164,7 +171,7 @@ def test_validate_stage_specs_rejects_duplicate_ids_duplicate_order_indices_and_
                     stage_id="registration",
                     order_index=3,
                     display_label="Registration",
-                    runner_calls=("ImageLoader.load_fov", "RegistrationEngine.register_fov"),
+                    runner_calls=("RegistrationEngine.register_fov",),
                 ),
                 canonical_specs[3],
                 canonical_specs[4],
@@ -183,7 +190,9 @@ def test_validate_stage_specs_rejects_duplicate_ids_duplicate_order_indices_and_
         )
 
 
-def test_batch_runner_uses_canonical_stage_labels_without_control_flow_rewrite() -> None:
+def test_batch_runner_uses_canonical_stage_labels_without_control_flow_rewrite() -> (
+    None
+):
     batch_script = Path(__file__).resolve().parents[2] / "scripts" / "batch_pystar.py"
     source = batch_script.read_text(encoding="utf-8")
 
@@ -192,8 +201,7 @@ def test_batch_runner_uses_canonical_stage_labels_without_control_flow_rewrite()
         "sanitize_fov(current_fov)",
         'record_stage_timing("preprocessing"',
         'log_stage_start(logger, "registration")',
-        "data_xr = loader.load_fov(current_fov)",
-        "reg_engine.register_fov(data_xr, current_fov)",
+        "reg_engine.register_fov(current_fov)",
         'record_stage_timing("registration"',
         'log_stage_start(logger, "spot_finding")',
         "find_spots_in_fov(current_fov)",

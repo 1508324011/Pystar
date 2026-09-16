@@ -9,7 +9,6 @@ from launcher_test_helpers import (
     split_logged_argv,
 )
 
-
 PLAN_NONE = "PLAN\t1\tnone\t3\t2"
 PLAN_SAMPLE_B = "PLAN\t1\tsample\t1\t1\nSAMPLE\tsample_b\t1\t1"
 
@@ -102,18 +101,20 @@ def test_preparation_schedules_sample_calibration_before_worker_array(
     assert "--sample" in plan_call
     assert "sample_b" in plan_call
     argvs = _sbatch_lines(fixture)
-    assert len(argvs) == 5
+    assert len(argvs) == 6
     assert "--dependency=afterok:81001" in argvs[1]
     assert "--dependency=afternotok:81002" in argvs[2]
     assert "--dependency=afterok:81002" in argvs[3]
-    assert "--dependency=afterok:81001:81004" in argvs[4]
+    assert "--dependency=afterany:81004" in argvs[4]
+    assert "--dependency=afterok:81001:81004" in argvs[5]
     assert "--sample sample_b" in _submission(fixture, 2)
     assert "#SBATCH -J pystar_calib_clean" in _submission(fixture, 3)
     assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 3)
     assert "--sample sample_b" in _submission(fixture, 3)
     assert "--invocation-id slurm-81001" in _submission(fixture, 3)
     assert "--sample sample_b" in _submission(fixture, 4)
-    assert "--sample sample_b" in _submission(fixture, 5)
+    assert "sample_calibration_jobs.py cleanup" in _submission(fixture, 5)
+    assert "--sample sample_b" in _submission(fixture, 6)
 
 
 def test_preparation_stops_before_worker_submission_when_sample_plan_fails(
