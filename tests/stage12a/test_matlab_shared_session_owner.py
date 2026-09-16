@@ -20,7 +20,9 @@ from pystar.matlab_engine_bootstrap import (
 class FakeMatlabEngine:
     _pystar_fake_engine = True
 
-    def __init__(self, *, sentinel: dict[str, Any] | None = None, expose_entrypoint: bool = True) -> None:
+    def __init__(
+        self, *, sentinel: dict[str, Any] | None = None, expose_entrypoint: bool = True
+    ) -> None:
         self.added_paths: list[str] = []
         self.eval_calls: list[tuple[str, int]] = []
         self.quit_count = 0
@@ -57,7 +59,12 @@ class FakeMatlabEngine:
 
 
 class FakeMatlabEngineModule:
-    def __init__(self, *, names: tuple[str, ...] = (), start_engine: FakeMatlabEngine | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        names: tuple[str, ...] = (),
+        start_engine: FakeMatlabEngine | None = None,
+    ) -> None:
         self.names = tuple(names)
         self.start_engine = start_engine or FakeMatlabEngine()
         self.connected_engines: dict[str, FakeMatlabEngine] = {}
@@ -72,7 +79,9 @@ class FakeMatlabEngineModule:
     def connect_matlab(self, name: str | None = None) -> FakeMatlabEngine:
         self.connect_calls.append(name)
         if name is None:
-            raise AssertionError("shared-session MVP must not call unnamed connect_matlab()")
+            raise AssertionError(
+                "shared-session MVP must not call unnamed connect_matlab()"
+            )
         try:
             return self.connected_engines[name]
         except KeyError as exc:
@@ -103,7 +112,6 @@ def _fake_config(
     lifetime: str = "run",
     uses_matlab: bool = True,
     config_source_path: Path | None = Path("/tmp/experiment_config.yaml"),
-    config_sha256: str | None = "sha256:0123456789abcdef",
 ) -> Any:
     shared_session = MatlabSharedSessionConfig(
         enabled=enabled,
@@ -113,8 +121,9 @@ def _fake_config(
     )
     return SimpleNamespace(
         config_source_path=config_source_path,
-        config_sha256=config_sha256,
-        providers=SimpleNamespace(matlab=SimpleNamespace(shared_session=shared_session)),
+        providers=SimpleNamespace(
+            matlab=SimpleNamespace(shared_session=shared_session)
+        ),
         pipeline=SimpleNamespace(
             uses_matlab_preprocessing=lambda: uses_matlab,
             uses_matlab_registration=lambda: False,
@@ -124,7 +133,9 @@ def _fake_config(
     )
 
 
-def test_shared_session_config_defaults_are_disabled_and_provider_parses_block() -> None:
+def test_shared_session_config_defaults_are_disabled_and_provider_parses_block() -> (
+    None
+):
     provider = MatlabProviderConfig()
 
     assert provider.shared_session.enabled is False
@@ -133,7 +144,9 @@ def test_shared_session_config_defaults_are_disabled_and_provider_parses_block()
     assert provider.shared_session.health_check_timeout_s == 30.0
 
     parsed = MatlabProviderConfig(
-        shared_session=MatlabSharedSessionConfig(enabled=True, name="pystar_manual", lifetime="fov")
+        shared_session=MatlabSharedSessionConfig(
+            enabled=True, name="pystar_manual", lifetime="fov"
+        )
     )
     assert parsed.shared_session.enabled is True
     assert parsed.shared_session.name == "pystar_manual"
@@ -148,14 +161,16 @@ def test_shared_session_config_rejects_invalid_name_and_timeout() -> None:
         _ = MatlabSharedSessionConfig(enabled=True, health_check_timeout_s=0)
 
 
-def test_generated_session_name_uses_slurm_worker_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_generated_session_name_uses_slurm_worker_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("SLURM_JOB_ID", "12345")
     monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "7")
     config = _fake_config(config_source_path=Path("/tmp/my config.yaml"))
 
     identity = resolve_matlab_shared_session_name(config)
 
-    assert identity["name"] == "pystar_my_config_01234567_slurm_12345_7"
+    assert identity["name"] == "pystar_my_config_slurm_12345_7"
     assert identity["name_source"] == "generated"
     assert identity["run_id_source"] == "slurm"
 
@@ -169,24 +184,19 @@ def test_generated_session_name_is_matlab_namelengthmax_safe_and_keeps_identity(
         config_source_path=Path(
             "/tmp/experiment_config_stage12a_matlab_lifecycle_shared_position1_validation.yaml"
         ),
-        config_sha256="sha256:48e987a8b29c7635d88fedcba0000000",
     )
 
     identity = resolve_matlab_shared_session_name(config)
 
     assert len(identity["name"]) <= MATLAB_SHARED_SESSION_NAME_MAX_LENGTH
     assert identity["name"].startswith("pystar_")
-    assert "48e987a8" in identity["name"]
+    assert identity["name"].endswith("slurm_12345678901234567890_98765432109876543210")
     assert identity["name_source"] == "generated"
     assert identity["run_id_source"] == "slurm"
     assert resolve_matlab_shared_session_name(config)["name"] == identity["name"]
 
-    other_identity = resolve_matlab_shared_session_name(
-        _fake_config(
-            config_source_path=config.config_source_path,
-            config_sha256="sha256:58e987a8b29c7635d88fedcba0000000",
-        )
-    )
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "98765432109876543211")
+    other_identity = resolve_matlab_shared_session_name(config)
     assert other_identity["name"] != identity["name"]
 
 
@@ -197,22 +207,33 @@ def test_configured_session_name_rejects_real_matlab_namelengthmax_overflow() ->
         _ = MatlabSharedSessionConfig(enabled=True, name=too_long)
 
 
-def test_generated_session_name_falls_back_to_pid(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_generated_session_name_falls_back_to_pid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
     monkeypatch.delenv("SLURM_ARRAY_TASK_ID", raising=False)
     monkeypatch.setattr("pystar.matlab_engine_bootstrap.os.getpid", lambda: 4242)
-    config = _fake_config(config_sha256=None)
+    config = _fake_config()
 
     identity = resolve_matlab_shared_session_name(config)
 
-    assert identity["name"] == "pystar_experiment_config_nohash_pid_4242"
+    assert identity["name"] == "pystar_experiment_config_pid_4242"
     assert identity["run_id_source"] == "pid"
 
 
 def test_should_use_shared_matlab_session_requires_opt_in_and_matlab_provider() -> None:
-    assert should_use_shared_matlab_session(_fake_config(enabled=True, uses_matlab=True)) is True
-    assert should_use_shared_matlab_session(_fake_config(enabled=False, uses_matlab=True)) is False
-    assert should_use_shared_matlab_session(_fake_config(enabled=True, uses_matlab=False)) is False
+    assert (
+        should_use_shared_matlab_session(_fake_config(enabled=True, uses_matlab=True))
+        is True
+    )
+    assert (
+        should_use_shared_matlab_session(_fake_config(enabled=False, uses_matlab=True))
+        is False
+    )
+    assert (
+        should_use_shared_matlab_session(_fake_config(enabled=True, uses_matlab=False))
+        is False
+    )
 
 
 def test_public_stage_constructors_keep_default_no_owner_api() -> None:
@@ -247,7 +268,9 @@ def test_batch_runner_passes_one_owner_to_matlab_capable_stages() -> None:
     assert fragment_positions == sorted(fragment_positions)
 
 
-def test_owner_starts_and_shares_named_session_when_exact_name_absent(tmp_path: Path) -> None:
+def test_owner_starts_and_shares_named_session_when_exact_name_absent(
+    tmp_path: Path,
+) -> None:
     engine = FakeMatlabEngine()
     module = FakeMatlabEngineModule(names=(), start_engine=engine)
     owner = MatlabSharedSessionOwner.from_config(
@@ -276,7 +299,9 @@ def test_owner_starts_and_shares_named_session_when_exact_name_absent(tmp_path: 
     assert engine._pystar_get_sentinel() is not None
 
 
-def test_owner_connects_to_exact_existing_name_without_unnamed_attach(tmp_path: Path) -> None:
+def test_owner_connects_to_exact_existing_name_without_unnamed_attach(
+    tmp_path: Path,
+) -> None:
     engine = FakeMatlabEngine()
     module = FakeMatlabEngineModule(names=("pystar_existing",))
     module.connected_engines["pystar_existing"] = engine
@@ -302,7 +327,9 @@ def test_owner_connects_to_exact_existing_name_without_unnamed_attach(tmp_path: 
     assert record["claimed_existing_without_sentinel"] is True
 
 
-def test_existing_session_sentinel_mismatch_fails_without_quitting_borrowed_engine(tmp_path: Path) -> None:
+def test_existing_session_sentinel_mismatch_fails_without_quitting_borrowed_engine(
+    tmp_path: Path,
+) -> None:
     engine = FakeMatlabEngine(
         sentinel={
             "sentinel_schema_version": "1.0",
@@ -357,7 +384,10 @@ def test_sentinel_appdata_eval_uses_value_returning_matlab_commands() -> None:
                 return None
             raise AssertionError(f"unexpected MATLAB eval command: {command}")
 
-    from pystar.matlab_engine_bootstrap import _read_pystar_sentinel, _write_pystar_sentinel
+    from pystar.matlab_engine_bootstrap import (
+        _read_pystar_sentinel,
+        _write_pystar_sentinel,
+    )
 
     engine = EvalOnlyEngine()
 
@@ -383,7 +413,9 @@ def test_sentinel_appdata_eval_uses_value_returning_matlab_commands() -> None:
 def test_real_engine_missing_fake_sentinel_proxy_falls_back_to_appdata_eval() -> None:
     class MissingMatlabFunctionProxy:
         def __call__(self, *args: Any, **kwargs: Any) -> Any:
-            raise RuntimeError("Unrecognized function or variable '_pystar_get_sentinel'.")
+            raise RuntimeError(
+                "Unrecognized function or variable '_pystar_get_sentinel'."
+            )
 
     class RealEngineLike:
         def __init__(self) -> None:
@@ -425,7 +457,10 @@ def test_real_engine_missing_fake_sentinel_proxy_falls_back_to_appdata_eval() ->
                 return None
             raise AssertionError(f"unexpected MATLAB eval command: {command}")
 
-    from pystar.matlab_engine_bootstrap import _read_pystar_sentinel, _write_pystar_sentinel
+    from pystar.matlab_engine_bootstrap import (
+        _read_pystar_sentinel,
+        _write_pystar_sentinel,
+    )
 
     engine = RealEngineLike()
 
@@ -465,7 +500,9 @@ def test_owned_health_check_failure_cleans_up_new_engine(tmp_path: Path) -> None
     assert engine.quit_count == 1
 
 
-def test_borrowed_capsule_validates_runtime_files_before_shared_health_check(tmp_path: Path) -> None:
+def test_borrowed_capsule_validates_runtime_files_before_shared_health_check(
+    tmp_path: Path,
+) -> None:
     engine = FakeMatlabEngine(expose_entrypoint=False)
     module = FakeMatlabEngineModule(names=(), start_engine=engine)
     owner = MatlabSharedSessionOwner.from_config(
@@ -475,7 +512,9 @@ def test_borrowed_capsule_validates_runtime_files_before_shared_health_check(tmp
     )
 
     def missing_runtime_file_validator() -> list[dict[str, Any]]:
-        raise FileNotFoundError("Required MATLAB runtime file is missing: fake_entrypoint.m")
+        raise FileNotFoundError(
+            "Required MATLAB runtime file is missing: fake_entrypoint.m"
+        )
 
     capsule = MATLABSessionCapsule(
         consumer="stage provider='matlab'",

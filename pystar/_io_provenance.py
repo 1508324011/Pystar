@@ -1,4 +1,4 @@
-# pyright: reportDeprecated=false, reportExplicitAny=false, reportAny=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnusedFunction=false, reportImplicitStringConcatenation=false, reportUnnecessaryCast=false
+# pyright: reportDeprecated=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnusedFunction=false, reportImplicitStringConcatenation=false, reportUnnecessaryCast=false
 """Private provenance and release-contract policy helpers for ``pystar.io``.
 
 This module owns provenance schema helpers, release-contract construction,
@@ -7,9 +7,9 @@ provenance summary rendering while ``pystar.io`` remains the stable public
 facade.
 """
 
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, cast
 
 import numpy as np
 
@@ -29,7 +29,7 @@ def _is_round_transform_entry(value: object) -> bool:
     return isinstance(value, dict) and "global_shift_3d" in value
 
 
-REGISTRATION_PROFILE_FACTS: Dict[str, Dict[str, Any]] = {
+REGISTRATION_PROFILE_FACTS: dict[str, dict[str, Any]] = {
     "demons_3d": {
         "name": "flow_3d_mainline",
         "declared_transform_capabilities": ["global_shift_3d", "flow_3d"],
@@ -84,7 +84,7 @@ MATLAB_STAGE_REQUIRED_PROMOTION_BLOCKERS = (
 LOCAL_ACCEPTANCE_MODE = "correlation_diagnostic_only"
 FINAL_CORR_METRIC = "selected_transform_mip_corr"
 
-MATLAB_STAGE_CONFIG_SURFACES: Dict[str, List[str]] = {
+MATLAB_STAGE_CONFIG_SURFACES: dict[str, list[str]] = {
     "preprocessing": [
         "pipeline.preprocessing.sequence[].provider",
         "providers.matlab.preprocessing",
@@ -105,7 +105,7 @@ MATLAB_STAGE_CONFIG_SURFACES: Dict[str, List[str]] = {
     ],
 }
 
-MATLAB_STAGE_PYTHON_OWNED_ARTIFACTS: Dict[str, List[str]] = {
+MATLAB_STAGE_PYTHON_OWNED_ARTIFACTS: dict[str, list[str]] = {
     "preprocessing": [
         "Position{fov}/output_pystar/clean_data/clean_fov_{fov}_round_{round}_ch_{channel}.tif",
         "Position{fov}/output_pystar/qc_reports/preprocessing_provenance.yaml",
@@ -130,10 +130,10 @@ def _build_matlab_stage_contract_entry(
     *,
     matlab_requested: bool,
     declared_intent: str,
-    config_surface: List[str],
-    python_owned_artifacts: List[str],
-) -> Dict[str, Any]:
-    contract: Dict[str, Any] = {
+    config_surface: list[str],
+    python_owned_artifacts: list[str],
+) -> dict[str, Any]:
+    contract: dict[str, Any] = {
         "declared_intent": declared_intent,
         "matlab_requested": matlab_requested,
         "config_surface": list(config_surface),
@@ -154,7 +154,7 @@ def _build_matlab_stage_contracts(
     config: ExperimentConfig,
     execution_envelope: Mapping[str, str],
     registration_profile: Mapping[str, Any],
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     _ = execution_envelope  # reserved for future envelope-specific narration
     preprocessing_mode = config.pipeline.preprocessing_provider_mode()
     registration_mode = config.pipeline.registration_provider_mode()
@@ -297,7 +297,7 @@ def _validate_matlab_stage_contracts(stage_contracts: Any) -> None:
 
 def build_matlab_stage_contracts_from_config(
     config: ExperimentConfig,
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     execution_envelope = build_execution_envelope(config)
     registration_profile = derive_registration_profile(config)
     return _build_matlab_stage_contracts(
@@ -307,7 +307,7 @@ def build_matlab_stage_contracts_from_config(
 
 def get_matlab_stage_contract(
     config: ExperimentConfig, stage_name: str
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     stage_contracts = build_matlab_stage_contracts_from_config(config)
     if stage_name not in stage_contracts:
         raise ValueError(
@@ -316,56 +316,10 @@ def get_matlab_stage_contract(
     return dict(stage_contracts[stage_name])
 
 
-def _backfill_requested_intent_diagnostic_defaults(
-    provenance: MutableMapping[str, Any],
-) -> None:
-    """Backfill new diagnostic-only intent fields for legacy 1.0.0 manifests.
-
-    New writes must include these fields explicitly via ``build_release_contract``.
-    This helper exists only to preserve read compatibility for older persisted
-    1.0.0 provenance payloads that predate the explicit diagnostic metadata.
-    """
-
-    release_contract = provenance.get("release_contract")
-    if not isinstance(release_contract, Mapping):
-        return
-
-    requested_intent = release_contract.get("requested_intent")
-    if not isinstance(requested_intent, dict):
-        return
-
-    requested_intent.setdefault("local_acceptance_mode", LOCAL_ACCEPTANCE_MODE)
-    requested_intent.setdefault("final_corr_metric", FINAL_CORR_METRIC)
-    requested_intent.setdefault("final_corr_diagnostic_only", True)
-    requested_intent.setdefault("final_corr_release_gate", False)
-
-    runtime_context = provenance.get("runtime_context")
-    if not isinstance(runtime_context, dict):
-        return
-
-    config_reference = runtime_context.get("config_reference")
-    if not isinstance(config_reference, dict):
-        return
-
-    key_parameters = config_reference.get("key_parameters")
-    if not isinstance(key_parameters, dict):
-        return
-
-    key_parameters.setdefault("local_acceptance_mode", LOCAL_ACCEPTANCE_MODE)
-    key_parameters.setdefault("final_corr_metric", FINAL_CORR_METRIC)
-    key_parameters.setdefault("final_corr_diagnostic_only", True)
-    key_parameters.setdefault("final_corr_release_gate", False)
-
-
-backfill_requested_intent_diagnostic_defaults = (
-    _backfill_requested_intent_diagnostic_defaults
-)
-
-
 def _default_field_semantics_payload(
-    *, recorded_at: Optional[str] = None
-) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {
+    *, recorded_at: str | None = None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "representation": "unknown",
         "composition": "unknown",
         "status": "unknown",
@@ -379,15 +333,15 @@ def _coerce_field_semantics_payload(
     value: Any,
     *,
     field_name: str,
-    recorded_at: Optional[str] = None,
-) -> Dict[str, Any]:
+    recorded_at: str | None = None,
+) -> dict[str, Any]:
     semantics = FieldSemantics.from_legacy(
         value, field_name=field_name, recorded_at=recorded_at
     )
-    return cast(Dict[str, Any], semantics.to_legacy())
+    return cast(dict[str, Any], semantics.to_legacy())
 
 
-def _field_semantics_from_config(value: Any, *, field_name: str) -> Dict[str, Any]:
+def _field_semantics_from_config(value: Any, *, field_name: str) -> dict[str, Any]:
     if value is None:
         return _default_field_semantics_payload()
     return _coerce_field_semantics_payload(
@@ -408,7 +362,7 @@ def _field_semantics_match(left: Mapping[str, Any], right: Mapping[str, Any]) ->
     )
 
 
-def _infer_field_semantics_support(transforms: Mapping[Any, Any]) -> Dict[str, Any]:
+def _infer_field_semantics_support(transforms: Mapping[Any, Any]) -> dict[str, Any]:
     has_global_shift = False
     has_flow_2d = False
     has_flow_3d = False
@@ -426,9 +380,7 @@ def _infer_field_semantics_support(transforms: Mapping[Any, Any]) -> Dict[str, A
             has_flow_2d = True
 
         flow_3d = transform_data.get("flow_3d")
-        if isinstance(flow_3d, np.ndarray):
-            has_flow_3d = True
-        elif (
+        if isinstance(flow_3d, np.ndarray) or (
             isinstance(flow_3d, Mapping)
             and flow_3d.get("storage") == FLOW_3D_SIDECAR_STORAGE
         ):
@@ -447,10 +399,10 @@ def _infer_field_semantics_support(transforms: Mapping[Any, Any]) -> Dict[str, A
 def _summarize_round_field_semantics(
     transforms: Mapping[Any, Any],
     declared: Mapping[str, Any],
-) -> Dict[str, Any]:
-    rounds_with_semantics: List[int] = []
-    rounds_missing_semantics: List[int] = []
-    rounds_mismatching_semantics: List[int] = []
+) -> dict[str, Any]:
+    rounds_with_semantics: list[int] = []
+    rounds_missing_semantics: list[int] = []
+    rounds_mismatching_semantics: list[int] = []
 
     for round_key, transform_data in transforms.items():
         if not _is_round_transform_entry(transform_data):
@@ -489,7 +441,7 @@ def _summarize_round_field_semantics(
 
 def validate_field_semantics_contract(
     field_semantics_contract: Mapping[Any, Any],
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     declared = _coerce_field_semantics_payload(
         field_semantics_contract.get("declared"),
         field_name="field_semantics_contract.declared",
@@ -507,7 +459,7 @@ def validate_field_semantics_contract(
         "field_semantics_contract.consistency_check",
     )
 
-    errors: List[str] = []
+    errors: list[str] = []
     if declared["representation"] == "unknown":
         errors.append(
             "Field representation is unknown - extraction semantics remain unresolved"
@@ -554,7 +506,7 @@ def validate_field_semantics_contract(
 def build_field_semantics_contract(
     config: ExperimentConfig,
     transforms: Mapping[Any, Any],
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     declared = _field_semantics_from_config(
         config.pipeline.registration.field_semantics,
         field_name="pipeline.registration.field_semantics",
@@ -586,83 +538,9 @@ def build_field_semantics_contract(
     return contract
 
 
-def _backfill_field_semantics_contract(
-    provenance: MutableMapping[str, Any],
-    transforms: Mapping[Any, Any],
-) -> None:
-    release_contract = provenance.get("release_contract")
-    if not isinstance(release_contract, dict):
-        return
-
-    field_semantics_contract = release_contract.get("field_semantics_contract")
-    if not isinstance(field_semantics_contract, dict):
-        field_semantics_contract = {}
-        release_contract["field_semantics_contract"] = field_semantics_contract
-
-    field_semantics_contract["declared"] = _coerce_field_semantics_payload(
-        field_semantics_contract.get("declared"),
-        field_name="release_contract.field_semantics_contract.declared",
-    )
-    field_semantics_contract["expected"] = _coerce_field_semantics_payload(
-        field_semantics_contract.get("expected"),
-        field_name="release_contract.field_semantics_contract.expected",
-    )
-    existing_inferred = field_semantics_contract.get("inferred")
-    inferred_from_transforms = _infer_field_semantics_support(transforms)
-    if isinstance(existing_inferred, Mapping):
-        extra_inferred = {
-            key: value
-            for key, value in existing_inferred.items()
-            if key not in inferred_from_transforms
-        }
-        inferred_from_transforms.update(extra_inferred)
-    field_semantics_contract["inferred"] = inferred_from_transforms
-
-    round_summary = _summarize_round_field_semantics(
-        transforms,
-        cast(Mapping[str, Any], field_semantics_contract["declared"]),
-    )
-    field_semantics_contract["consistency_check"] = {
-        "registration_vs_pipeline": (
-            "match"
-            if _field_semantics_match(
-                cast(Mapping[str, Any], field_semantics_contract["declared"]),
-                cast(Mapping[str, Any], field_semantics_contract["expected"]),
-            )
-            else "mismatch"
-        ),
-        "persisted_rounds_vs_declared": round_summary["state"],
-        "rounds_with_semantics": round_summary["rounds_with_semantics"],
-        "rounds_missing_semantics": round_summary["rounds_missing_semantics"],
-        "rounds_mismatching_semantics": round_summary["rounds_mismatching_semantics"],
-    }
-
-    field_semantics_contract["validation"] = validate_field_semantics_contract(
-        field_semantics_contract
-    )
-
-    runtime_context = provenance.get("runtime_context")
-    if isinstance(runtime_context, dict):
-        config_reference = runtime_context.get("config_reference")
-        if isinstance(config_reference, dict):
-            key_parameters = config_reference.get("key_parameters")
-            if isinstance(key_parameters, dict):
-                key_parameters.setdefault(
-                    "field_semantics",
-                    dict(field_semantics_contract["expected"]),
-                )
-                key_parameters.setdefault(
-                    "registration_field_semantics",
-                    dict(field_semantics_contract["declared"]),
-                )
-
-
-backfill_field_semantics_contract = _backfill_field_semantics_contract
-
-
 def build_execution_envelope(
-    config: Optional[ExperimentConfig] = None,
-) -> Dict[str, str]:
+    config: ExperimentConfig | None = None,
+) -> dict[str, str]:
     if config is None:
         envelope = dict(RC_FACTS)
     else:
@@ -692,7 +570,7 @@ def build_execution_envelope(
     return envelope
 
 
-def derive_registration_profile(config: ExperimentConfig) -> Dict[str, Any]:
+def derive_registration_profile(config: ExperimentConfig) -> dict[str, Any]:
     reg_cfg = config.pipeline.registration
     global_provider = reg_cfg.global_provider
     local_provider = reg_cfg.local_provider
@@ -759,14 +637,14 @@ def derive_registration_profile(config: ExperimentConfig) -> Dict[str, Any]:
 def summarize_delivered_capability(
     transforms: Mapping[Any, Any],
     reference_round: int,
-) -> Dict[str, Any]:
-    round_rows: Dict[str, Dict[str, Any]] = {}
+) -> dict[str, Any]:
+    round_rows: dict[str, dict[str, Any]] = {}
     delivered_capabilities = {"global_shift_3d"}
-    round_ids: List[int] = []
-    flow_2d_rounds: List[int] = []
-    flow_3d_rounds: List[int] = []
-    global_only_rounds: List[int] = []
-    missing_flow_3d_rounds: List[int] = []
+    round_ids: list[int] = []
+    flow_2d_rounds: list[int] = []
+    flow_3d_rounds: list[int] = []
+    global_only_rounds: list[int] = []
+    missing_flow_3d_rounds: list[int] = []
 
     for round_key, transform_data in transforms.items():
         if not _is_round_transform_entry(transform_data):
@@ -837,9 +715,9 @@ def _coerce_scope_int_tuple(
 
 def _normalize_round_scope_metadata(
     scope_payload: Any, *, field_name: str
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     scope = ScopeMetadata.from_legacy(scope_payload, field_name=field_name)
-    normalized: Dict[str, Any] = {
+    normalized: dict[str, Any] = {
         "coverage_mode": scope.coverage_mode,
         "region_origin_zyx": scope.region_origin_zyx,
         "region_shape_zyx": scope.region_shape_zyx,
@@ -855,8 +733,8 @@ def _extract_consistent_round_scope_metadata(
     transforms: Mapping[Any, Any],
     *,
     require_all_rounds: bool,
-) -> Optional[Dict[str, Any]]:
-    round_scope_metadata: Optional[Dict[str, Any]] = None
+) -> dict[str, Any] | None:
+    round_scope_metadata: dict[str, Any] | None = None
     missing_rounds: list[int] = []
 
     for round_key, transform_data in transforms.items():
@@ -914,7 +792,7 @@ def infer_delivered_scope_coverage(transforms: Mapping[Any, Any]) -> str:
 def build_scope_contract(
     config: ExperimentConfig,
     transforms: Mapping[Any, Any],
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     requested_scope_mode = config.pipeline.scope_mode
     delivered_coverage = infer_delivered_scope_coverage(transforms)
     scope_valid = requested_scope_mode == delivered_coverage
@@ -930,8 +808,8 @@ def build_scope_contract(
 def validate_scope_contract(
     release_contract: Mapping[Any, Any],
     *,
-    expected_scope_mode: Optional[str] = None,
-) -> Dict[str, Any]:
+    expected_scope_mode: str | None = None,
+) -> dict[str, Any]:
     requested_scope_mode = release_contract.get("requested_scope_mode")
     if requested_scope_mode not in SCOPE_MODES:
         raise ValueError(
@@ -1036,7 +914,7 @@ def _format_scope_region(scope_metadata: Mapping[str, Any]) -> str:
 
 def build_release_contract(
     config: ExperimentConfig, transforms: Mapping[Any, Any]
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     requested_mode = config.pipeline.extraction.transform_application_mode
     reference_round = int(config.pipeline.registration.reference_round)
     execution_envelope = build_execution_envelope(config)
@@ -1048,7 +926,7 @@ def build_release_contract(
     scope_contract = build_scope_contract(config, transforms)
     field_semantics_contract = build_field_semantics_contract(config, transforms)
 
-    reasons: List[str] = []
+    reasons: list[str] = []
     status = "valid"
     uses_matlab_preprocessing = config.pipeline.uses_matlab_preprocessing()
     uses_matlab_spot_finding = config.pipeline.uses_matlab_spot_finding()
@@ -1185,7 +1063,7 @@ def build_release_contract(
     }
 
 
-def validate_execution_envelope(envelope: Dict[str, str]) -> None:
+def validate_execution_envelope(envelope: dict[str, str]) -> None:
     """
     Validate that execution envelope uses explicitly supported values.
     Phase 1 RC native facts remain fixed by RC_FACTS; MATLAB/provider-dispatch
@@ -1209,17 +1087,16 @@ def is_phase1_mainline_execution_envelope(envelope: Mapping[str, str]) -> bool:
 
 def create_provenance(
     pipeline_version: str,
-    environment_hash: str,
-    stage_outcomes: Optional[Dict[str, Dict[str, Any]]] = None,
-    release_contract: Optional[Dict[str, Any]] = None,
-    config_reference: Optional[Dict[str, Any]] = None,
-    software_versions: Optional[Dict[str, Any]] = None,
-    hardware_context: Optional[Dict[str, Any]] = None,
-    start_time: Optional[str] = None,
-    end_time: Optional[str] = None,
-    duration_seconds: Optional[float] = None,
-    execution_envelope: Optional[Dict[str, str]] = None,
-) -> Dict[str, Any]:
+    stage_outcomes: dict[str, dict[str, Any]] | None = None,
+    release_contract: dict[str, Any] | None = None,
+    config_reference: dict[str, Any] | None = None,
+    software_versions: dict[str, Any] | None = None,
+    hardware_context: dict[str, Any] | None = None,
+    start_time: str | None = None,
+    end_time: str | None = None,
+    duration_seconds: float | None = None,
+    execution_envelope: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """
     Create a provenance dictionary with fixed RC facts and runtime context.
 
@@ -1227,8 +1104,6 @@ def create_provenance(
     ----------
     pipeline_version : str
         Version string of the pipeline (e.g., "0.1.0")
-    environment_hash : str
-        Hash representing the runtime environment
     stage_outcomes : dict, optional
         Dict mapping stage name to outcome dict with 'completed' and 'timestamp' keys
 
@@ -1249,10 +1124,9 @@ def create_provenance(
     validate_execution_envelope(execution_envelope)
 
     # Create runtime context
-    runtime_context: Dict[str, Any] = {
+    runtime_context: dict[str, Any] = {
         "pipeline_version": pipeline_version,
         "execution_timestamp": datetime.now(timezone.utc).isoformat(),
-        "environment_hash": environment_hash,
     }
     if start_time is not None:
         runtime_context["start_time"] = start_time
@@ -1282,7 +1156,7 @@ def create_provenance(
     return provenance
 
 
-def validate_provenance_schema(provenance: Dict[str, Any]) -> None:
+def validate_provenance_schema(provenance: dict[str, Any]) -> None:
     """
     Validate provenance schema version and required fields.
     Raises ValueError if schema is invalid or unknown version.
@@ -1519,7 +1393,7 @@ def _require_first(mapping: Mapping[str, Any], field_name: str, *keys: str) -> A
     return _require_value(_pick_first(mapping, *keys), field_name)
 
 
-def _parse_iso_datetime(value: Any) -> Optional[datetime]:
+def _parse_iso_datetime(value: Any) -> datetime | None:
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
     if not isinstance(value, str) or not value.strip():
@@ -1655,8 +1529,8 @@ def _format_memory_value(
     return "Not recorded in formal provenance"
 
 
-def _extract_software_versions(runtime_context: Mapping[str, Any]) -> Dict[str, Any]:
-    versions: Dict[str, Any] = {}
+def _extract_software_versions(runtime_context: Mapping[str, Any]) -> dict[str, Any]:
+    versions: dict[str, Any] = {}
     software_versions = runtime_context.get("software_versions")
     if isinstance(software_versions, Mapping):
         versions.update(software_versions)
@@ -1674,7 +1548,7 @@ def _extract_software_versions(runtime_context: Mapping[str, Any]) -> Dict[str, 
     return versions
 
 
-def _extract_config_reference(runtime_context: Mapping[str, Any]) -> Dict[str, Any]:
+def _extract_config_reference(runtime_context: Mapping[str, Any]) -> dict[str, Any]:
     config_reference = runtime_context.get("config_reference")
     if not isinstance(config_reference, Mapping):
         config_reference = {}
@@ -1701,13 +1575,6 @@ def _extract_config_reference(runtime_context: Mapping[str, Any]) -> Dict[str, A
             "path",
         )
         or _pick_first(runtime_context, "config_path", "config_file"),
-        "config_hash": _pick_first(
-            config_reference,
-            "config_hash",
-            "config_sha256",
-            "hash",
-        )
-        or _pick_first(runtime_context, "config_hash", "config_sha256"),
         "key_parameters": key_parameters,
     }
 
@@ -1715,7 +1582,7 @@ def _extract_config_reference(runtime_context: Mapping[str, Any]) -> Dict[str, A
 def _extract_round_summary(
     manifest_payload: Mapping[Any, Any],
     provenance: Mapping[str, Any],
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     runtime_context = _require_mapping(
         provenance.get("runtime_context"), "runtime_context"
     )
@@ -1740,7 +1607,7 @@ def _extract_round_summary(
             "Provenance summary requires round-level execution summary under stage_outcomes.round_summary"
         )
 
-    summary_by_round: Dict[int, Dict[str, Any]] = {}
+    summary_by_round: dict[int, dict[str, Any]] = {}
     if isinstance(raw_round_summary, Mapping):
         items = raw_round_summary.items()
     elif isinstance(raw_round_summary, list):
@@ -1798,7 +1665,7 @@ def _extract_round_summary(
             ),
         }
 
-    manifest_rounds: List[int] = []
+    manifest_rounds: list[int] = []
     for round_key, transform_data in manifest_payload.items():
         if not _is_round_transform_entry(transform_data):
             continue
@@ -1814,7 +1681,7 @@ def _extract_round_summary(
             "Provenance summary requires at least one persisted round in the transform manifest"
         )
 
-    round_rows: List[Dict[str, Any]] = []
+    round_rows: list[dict[str, Any]] = []
     for round_id in sorted(manifest_rounds):
         if round_id not in summary_by_round:
             raise ValueError(
@@ -2019,10 +1886,6 @@ def build_provenance_summary_markdown(
         config_reference.get("config_file"),
         "runtime_context.config_reference.config_path",
     )
-    config_hash = _require_value(
-        config_reference.get("config_hash"),
-        "runtime_context.config_reference.config_hash",
-    )
     key_parameters = _require_value(
         config_reference.get("key_parameters"),
         "runtime_context.config_reference.key_parameters",
@@ -2041,10 +1904,6 @@ def build_provenance_summary_markdown(
     ]
     if execution_timestamp is not None:
         lines.append(f"- **Recorded At**: {_format_timestamp(execution_timestamp)}")
-
-    environment_hash = runtime_context.get("environment_hash")
-    if environment_hash is not None:
-        lines.append(f"- **Environment Hash**: {_format_scalar(environment_hash)}")
 
     lines.extend(
         [
@@ -2364,7 +2223,6 @@ def build_provenance_summary_markdown(
             "",
             "## Configuration Reference",
             f"- **Config File**: {_format_scalar(config_file)}",
-            f"- **Config Hash**: {_format_scalar(config_hash)}",
         ]
     )
 

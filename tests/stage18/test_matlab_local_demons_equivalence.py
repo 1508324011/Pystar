@@ -26,7 +26,6 @@ from pystar._registration_equivalence import (
 from pystar._registration_performance import RegistrationPerformanceRecorder
 from pystar.tiling import TileSpec, build_yx_tile_layout
 
-
 FOV_ID = 7
 ROUND_ID = 2
 REFERENCE_ROUND = 1
@@ -62,13 +61,13 @@ def _request(tile: TileSpec, *, volatile_suffix: str) -> dict[str, Any]:
         "compute_tile": tile.as_dict(),
         "runtime": {
             "entrypoint": "pystar_register_local_demons_entry",
-            "manifest_sha256": "sha256:fixture-runtime-manifest",
+            "runtime_manifest": "fixture/runtime_manifest.json",
         },
         "reference_volume_shape_zyx": list(FULL_SHAPE_ZYX),
         "moving_volume_shape_zyx": list(FULL_SHAPE_ZYX),
-        "reference_volume_path": f"/tmp/baseline-{volatile_suffix}.tif",
-        "moving_volume_path": f"/tmp/candidate-{volatile_suffix}.tif",
-        "tmpdir": f"/tmp/stage18-{volatile_suffix}",
+        "reference_volume_path": f"fixture/baseline-{volatile_suffix}.tif",
+        "moving_volume_path": f"fixture/candidate-{volatile_suffix}.tif",
+        "tmpdir": f"fixture/stage18-{volatile_suffix}",
         "session_id": f"session-{volatile_suffix}",
         "elapsed_wall_ms": 123.0,
     }
@@ -100,7 +99,7 @@ def _flat_matlab_request(tile: TileSpec, *, volatile_suffix: str) -> dict[str, A
         "volume_shape_zyx": list(tile.region_shape_zyx),
         "reference_volume_shape_zyx": list(tile.region_shape_zyx),
         "moving_volume_shape_zyx": list(tile.region_shape_zyx),
-        "flow_output_path": f"/tmp/local-flow-{volatile_suffix}.mat",
+        "flow_output_path": f"fixture/local-flow-{volatile_suffix}.mat",
         "session_name": f"session-{volatile_suffix}",
         "duration_ms": 999.0,
     }
@@ -109,12 +108,16 @@ def _flat_matlab_request(tile: TileSpec, *, volatile_suffix: str) -> dict[str, A
 def _tile_results(*, candidate: bool = False) -> list[dict[str, Any]]:
     suffix = "candidate" if candidate else "baseline"
     return [
-        {"tile": tile, "flow_tile": _flow_tile(tile), "request": _request(tile, volatile_suffix=suffix)}
+        {
+            "tile": tile,
+            "flow_tile": _flow_tile(tile),
+            "request": _request(tile, volatile_suffix=suffix),
+        }
         for tile in _tiles()
     ]
 
 
-def test_compare_flow_arrays_does_not_materialize_full_array_copies(
+def test_compare_flow_arrays_does_not_materialize_raw_byte_copies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import pystar._registration_equivalence as equivalence_module
@@ -141,7 +144,7 @@ def test_compare_flow_arrays_does_not_materialize_full_array_copies(
     result = compare_flow_arrays(baseline, candidate)
 
     assert result.passed is True
-    assert result.hash_equal is True
+    assert result.bytes_equal is True
     assert result.max_abs_diff == 0.0
 
 
@@ -184,7 +187,9 @@ def test_compare_flow_arrays_bounds_each_numeric_comparison_chunk(
     assert sum(observed_chunk_sizes) == baseline.size
 
 
-def test_compare_flow_arrays_preserves_nonfinite_and_raw_byte_semantics() -> None:
+def test_compare_flow_arrays_preserves_strict_non_contiguous_and_nonfinite_semantics() -> (
+    None
+):
     baseline_owner = np.arange(48, dtype=np.float32).reshape(3, 2, 2, 4)
     baseline = baseline_owner[..., ::2]
     candidate = np.array(baseline, dtype=np.float32, order="C")
@@ -196,7 +201,7 @@ def test_compare_flow_arrays_preserves_nonfinite_and_raw_byte_semantics() -> Non
     equivalent = compare_flow_arrays(baseline, candidate)
 
     assert equivalent.passed is True
-    assert equivalent.hash_equal is True
+    assert equivalent.bytes_equal is True
     assert equivalent.finite_mask_equal is True
     assert equivalent.max_abs_diff == 0.0
 
@@ -204,13 +209,25 @@ def test_compare_flow_arrays_preserves_nonfinite_and_raw_byte_semantics() -> Non
     drifted = compare_flow_arrays(baseline, candidate)
 
     assert drifted.passed is False
-    assert drifted.hash_equal is False
+    assert drifted.bytes_equal is False
     assert drifted.finite_mask_equal is False
     assert drifted.max_abs_diff is not None
     assert np.isinf(drifted.max_abs_diff)
 
 
-def test_compare_flow_arrays_preserves_non_native_endian_and_signed_zero() -> None:
+def test_compare_flow_arrays_handles_negative_stride_without_whole_array_copy() -> None:
+    baseline_owner = np.arange(48, dtype=np.float32).reshape(3, 2, 2, 4)
+    baseline = baseline_owner[..., ::-1]
+    candidate = np.array(baseline, dtype=np.float32, order="C")
+
+    result = compare_flow_arrays(baseline, candidate)
+
+    assert result.passed is True
+    assert result.bytes_equal is True
+    assert result.max_abs_diff == 0.0
+
+
+def test_compare_flow_arrays_preserves_non_native_endian_raw_bytes() -> None:
     dtype = np.dtype(">f4" if np.little_endian else "<f4")
     baseline = np.asarray([0.0, -0.0, 1.25, -2.5], dtype=dtype)
     candidate = np.array(baseline, dtype=dtype, order="C")
@@ -218,15 +235,27 @@ def test_compare_flow_arrays_preserves_non_native_endian_and_signed_zero() -> No
     equivalent = compare_flow_arrays(baseline, candidate)
 
     assert equivalent.passed is True
-    assert equivalent.hash_equal is True
+    assert equivalent.bytes_equal is True
     assert equivalent.max_abs_diff == 0.0
 
     candidate[0] = np.asarray(-0.0, dtype=dtype)
     drifted = compare_flow_arrays(baseline, candidate)
 
     assert drifted.passed is False
-    assert drifted.hash_equal is False
+    assert drifted.bytes_equal is False
     assert drifted.max_abs_diff == 0.0
+
+
+def test_compare_flow_arrays_retains_raw_byte_strictness_for_signed_zero() -> None:
+    baseline = np.zeros((3, 1, 1, 1), dtype=np.float32)
+    candidate = np.array(baseline, copy=True)
+    candidate[0, 0, 0, 0] = np.float32(-0.0)
+
+    result = compare_flow_arrays(baseline, candidate)
+
+    assert result.passed is False
+    assert result.bytes_equal is False
+    assert result.max_abs_diff == 0.0
 
 
 def test_compare_flow_arrays_avoids_float32_subtraction_overflow() -> None:
@@ -243,7 +272,9 @@ def test_identical_tile_flows_pass_and_candidate_order_is_normalized() -> None:
     baseline = _tile_results(candidate=False)
     candidate = list(reversed(_tile_results(candidate=True)))
 
-    report = compare_tiled_flow_outputs(baseline, candidate, full_shape_zyx=FULL_SHAPE_ZYX)
+    report = compare_tiled_flow_outputs(
+        baseline, candidate, full_shape_zyx=FULL_SHAPE_ZYX
+    )
 
     assert report.passed is True
     assert report.tile_count == 4
@@ -262,12 +293,16 @@ def test_tile_layout_mismatch_fails_loudly() -> None:
     changed_tile = replace(candidate[1]["tile"], write_shape_zyx=(2, 1, 2))
     candidate[1] = {**candidate[1], "tile": changed_tile}
 
-    report = compare_tiled_flow_outputs(baseline, candidate, full_shape_zyx=FULL_SHAPE_ZYX)
+    report = compare_tiled_flow_outputs(
+        baseline, candidate, full_shape_zyx=FULL_SHAPE_ZYX
+    )
 
     assert report.passed is False
     assert report.tile_records[1].layout_equal is False
     assert any("write_shape_zyx" in diff for diff in report.tile_records[1].differences)
-    assert any("tile field 'write_shape_zyx' mismatch" in diff for diff in report.differences)
+    assert any(
+        "tile field 'write_shape_zyx' mismatch" in diff for diff in report.differences
+    )
 
 
 def test_per_tile_flow_value_mismatch_fails_tile_and_stitched_comparison() -> None:
@@ -277,7 +312,9 @@ def test_per_tile_flow_value_mismatch_fails_tile_and_stitched_comparison() -> No
     changed_flow[0, 0, 0, 0] += np.float32(1.0)
     candidate[2] = {**candidate[2], "flow_tile": changed_flow}
 
-    report = compare_tiled_flow_outputs(baseline, candidate, full_shape_zyx=FULL_SHAPE_ZYX)
+    report = compare_tiled_flow_outputs(
+        baseline, candidate, full_shape_zyx=FULL_SHAPE_ZYX
+    )
 
     assert report.passed is False
     assert report.tile_records[2].flow_equal is False
@@ -288,7 +325,7 @@ def test_per_tile_flow_value_mismatch_fails_tile_and_stitched_comparison() -> No
     assert any("stitched flow_3d max_abs_diff" in diff for diff in report.differences)
 
 
-def test_request_fingerprint_ignores_volatile_paths_sessions_and_timings() -> None:
+def test_request_comparison_ignores_volatile_paths_sessions_and_timings() -> None:
     tile = _tiles()[0]
     baseline = _request(tile, volatile_suffix="baseline")
     candidate = _request(tile, volatile_suffix="candidate")
@@ -296,7 +333,7 @@ def test_request_fingerprint_ignores_volatile_paths_sessions_and_timings() -> No
     equivalent = compare_local_demons_requests(baseline, candidate)
 
     assert equivalent.passed is True
-    assert equivalent.baseline_hash == equivalent.candidate_hash
+    assert equivalent.baseline == equivalent.candidate
 
     drifted = dict(candidate)
     drifted["method"] = "native_demons"
@@ -314,7 +351,7 @@ def test_request_comparison_accepts_actual_flat_matlab_plan_tile_fields() -> Non
     equivalent = compare_local_demons_requests(baseline, candidate)
 
     assert equivalent.passed is True
-    assert equivalent.baseline_hash == equivalent.candidate_hash
+    assert equivalent.baseline == equivalent.candidate
 
     drifted = _flat_matlab_request(tile, volatile_suffix="candidate")
     drifted["compute_tile_write_origin_zyx"] = [0, 1, 0]
@@ -329,11 +366,15 @@ def test_request_comparison_requires_runtime_tile_and_volume_identity() -> None:
     baseline = _request(tile, volatile_suffix="baseline")
 
     missing_entrypoint = _request(tile, volatile_suffix="candidate")
-    missing_entrypoint["runtime"] = {"manifest_sha256": "sha256:fixture-runtime-manifest"}
+    missing_entrypoint["runtime"] = {
+        "runtime_manifest": "fixture/runtime_manifest.json"
+    }
     entrypoint_report = compare_local_demons_requests(baseline, missing_entrypoint)
 
     assert entrypoint_report.passed is False
-    assert any("runtime entrypoint identity" in diff for diff in entrypoint_report.differences)
+    assert any(
+        "runtime entrypoint identity" in diff for diff in entrypoint_report.differences
+    )
 
     missing_shape = _request(tile, volatile_suffix="candidate")
     del missing_shape["moving_volume_shape_zyx"]
@@ -347,7 +388,10 @@ def test_request_comparison_requires_runtime_tile_and_volume_identity() -> None:
     coverage_report = compare_local_demons_requests(baseline, invalid_coverage)
 
     assert coverage_report.passed is False
-    assert any("coverage_mode" in diff and "tile_local" in diff for diff in coverage_report.differences)
+    assert any(
+        "coverage_mode" in diff and "tile_local" in diff
+        for diff in coverage_report.differences
+    )
 
 
 def _providers() -> dict[str, Any]:
@@ -367,7 +411,7 @@ def _boundary_trace(*, matlab_call_ms: float) -> dict[str, Any]:
     return {
         "schema_version": "1.0",
         "stage_name": "matlab_registration_local",
-        "runtime_path": "/tmp/pystar-runtime",
+        "runtime_path": "fixture/pystar-runtime",
         "entrypoint": "pystar_register_local_demons_entry",
         "call_scope": {"fov_id": FOV_ID, "round_id": ROUND_ID},
         "started_at": "2026-05-16T00:00:00+00:00",
@@ -397,13 +441,19 @@ def _matlab_internal_metadata(*, total_duration_ms: float) -> dict[str, Any]:
         "total_duration_ms": total_duration_ms,
         "steps": [
             {"name": "new_LoadMultipageTiff", "duration_ms": 1.0, "details": {}},
-            {"name": "imregdemons", "duration_ms": total_duration_ms - 2.0, "details": {"iterations": 50}},
+            {
+                "name": "imregdemons",
+                "duration_ms": total_duration_ms - 2.0,
+                "details": {"iterations": 50},
+            },
             {"name": "save_local_flow_mat", "duration_ms": 1.0, "details": {}},
         ],
     }
 
 
-def _write_diagnostics(base_dir: Path, *, local_elapsed_ms: float, internal_total_ms: float) -> Path:
+def _write_diagnostics(
+    base_dir: Path, *, local_elapsed_ms: float, internal_total_ms: float
+) -> Path:
     recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers())
     recorder.start_round(ROUND_ID, is_reference_round=False)
     recorder.record_local_registration(
@@ -415,18 +465,30 @@ def _write_diagnostics(base_dir: Path, *, local_elapsed_ms: float, internal_tota
         final_corr=0.92,
         backend_metadata={
             "local_flow": {
-                "matlab_metadata": _matlab_internal_metadata(total_duration_ms=internal_total_ms),
-                "boundary_instrumentation": _boundary_trace(matlab_call_ms=internal_total_ms + 5.0),
+                "matlab_metadata": _matlab_internal_metadata(
+                    total_duration_ms=internal_total_ms
+                ),
+                "boundary_instrumentation": _boundary_trace(
+                    matlab_call_ms=internal_total_ms + 5.0
+                ),
             }
         },
     )
     recorder.complete_round(ROUND_ID)
-    return recorder.write(base_dir, source_stage_elapsed_wall_ms=local_elapsed_ms + 100.0)
+    return recorder.write(
+        base_dir, source_stage_elapsed_wall_ms=local_elapsed_ms + 100.0
+    )
 
 
-def test_diagnostics_timing_differences_are_ignored_when_schema_is_compatible(tmp_path: Path) -> None:
-    baseline_path = _write_diagnostics(tmp_path / "baseline", local_elapsed_ms=100.0, internal_total_ms=80.0)
-    candidate_path = _write_diagnostics(tmp_path / "candidate", local_elapsed_ms=200.0, internal_total_ms=160.0)
+def test_diagnostics_timing_differences_are_ignored_when_schema_is_compatible(
+    tmp_path: Path,
+) -> None:
+    baseline_path = _write_diagnostics(
+        tmp_path / "baseline", local_elapsed_ms=100.0, internal_total_ms=80.0
+    )
+    candidate_path = _write_diagnostics(
+        tmp_path / "candidate", local_elapsed_ms=200.0, internal_total_ms=160.0
+    )
 
     report = compare_registration_diagnostics_schema(
         baseline_path,
@@ -441,8 +503,12 @@ def test_diagnostics_timing_differences_are_ignored_when_schema_is_compatible(tm
 
 
 def test_diagnostics_missing_stage17_summary_field_fails(tmp_path: Path) -> None:
-    baseline_path = _write_diagnostics(tmp_path / "baseline", local_elapsed_ms=100.0, internal_total_ms=80.0)
-    candidate_path = _write_diagnostics(tmp_path / "candidate", local_elapsed_ms=200.0, internal_total_ms=160.0)
+    baseline_path = _write_diagnostics(
+        tmp_path / "baseline", local_elapsed_ms=100.0, internal_total_ms=80.0
+    )
+    candidate_path = _write_diagnostics(
+        tmp_path / "candidate", local_elapsed_ms=200.0, internal_total_ms=160.0
+    )
     payload = json.loads(candidate_path.read_text(encoding="utf-8"))
     del payload["summary"]["matlab_internal_step_totals_ms"]
     candidate_path.write_text(json.dumps(payload), encoding="utf-8")
@@ -544,7 +610,10 @@ def _write_transform_bundle(
         "_contract": contract,
         "_provenance": {
             "release_contract": contract,
-            "runtime_context": {"duration_ms": 999.0, "tmpdir": "/tmp/ignored"},
+            "runtime_context": {
+                "duration_ms": 999.0,
+                "tmpdir": "fixture/ignored",
+            },
         },
     }
     np.save(manifest_path, np.asarray(payload, dtype=object))
@@ -587,7 +656,9 @@ def test_transform_artifact_comparison_memory_maps_dense_sidecars(
     assert all(mmap_mode == "r" for _, mmap_mode in sidecar_loads)
 
 
-def test_transform_artifact_comparison_detects_sidecar_and_manifest_semantic_drift(tmp_path: Path) -> None:
+def test_transform_artifact_comparison_detects_sidecar_and_manifest_semantic_drift(
+    tmp_path: Path,
+) -> None:
     flow = np.zeros((3, *FULL_SHAPE_ZYX), dtype=np.float32)
     _write_transform_bundle(tmp_path / "baseline", flow=flow)
     _write_transform_bundle(tmp_path / "candidate", flow=flow)
@@ -616,9 +687,14 @@ def test_transform_artifact_comparison_detects_sidecar_and_manifest_semantic_dri
     assert sidecar_drifted.passed is False
     assert sidecar_drifted.sidecar_contract_equal is False
     assert sidecar_drifted.manifest_semantics_equal is True
-    assert any("flow_3d sidecar raw byte hash mismatch" in diff for diff in sidecar_drifted.differences)
+    assert any(
+        "flow_3d sidecar raw bytes differ" in diff
+        for diff in sidecar_drifted.differences
+    )
 
-    _write_transform_bundle(tmp_path / "candidate", flow=flow, semantics_status="provisional")
+    _write_transform_bundle(
+        tmp_path / "candidate", flow=flow, semantics_status="provisional"
+    )
     drifted = compare_transform_artifacts(
         tmp_path / "baseline",
         tmp_path / "candidate",
@@ -629,10 +705,14 @@ def test_transform_artifact_comparison_detects_sidecar_and_manifest_semantic_dri
     assert drifted.passed is False
     assert drifted.sidecar_contract_equal is True
     assert drifted.manifest_semantics_equal is False
-    assert any("round entry semantic payload drifted" in diff for diff in drifted.differences)
+    assert any(
+        "round entry semantic payload drifted" in diff for diff in drifted.differences
+    )
 
 
-def test_transform_artifact_comparison_ignores_only_semantics_recorded_at(tmp_path: Path) -> None:
+def test_transform_artifact_comparison_ignores_only_semantics_recorded_at(
+    tmp_path: Path,
+) -> None:
     flow = np.zeros((3, *FULL_SHAPE_ZYX), dtype=np.float32)
     _write_transform_bundle(
         tmp_path / "baseline",
@@ -672,10 +752,14 @@ def test_transform_artifact_comparison_ignores_only_semantics_recorded_at(tmp_pa
     assert drifted.passed is False
     assert drifted.sidecar_contract_equal is True
     assert drifted.manifest_semantics_equal is False
-    assert any("round entry semantic payload drifted" in diff for diff in drifted.differences)
+    assert any(
+        "round entry semantic payload drifted" in diff for diff in drifted.differences
+    )
 
 
-def test_transform_artifact_comparison_detects_scope_and_contract_drift(tmp_path: Path) -> None:
+def test_transform_artifact_comparison_detects_scope_and_contract_drift(
+    tmp_path: Path,
+) -> None:
     flow = np.zeros((3, *FULL_SHAPE_ZYX), dtype=np.float32)
     _write_transform_bundle(tmp_path / "baseline", flow=flow)
     _write_transform_bundle(
@@ -694,7 +778,10 @@ def test_transform_artifact_comparison_detects_scope_and_contract_drift(tmp_path
     assert scope_drifted.passed is False
     assert scope_drifted.sidecar_contract_equal is True
     assert scope_drifted.manifest_semantics_equal is False
-    assert any("round entry semantic payload drifted" in diff for diff in scope_drifted.differences)
+    assert any(
+        "round entry semantic payload drifted" in diff
+        for diff in scope_drifted.differences
+    )
 
     _write_transform_bundle(
         tmp_path / "candidate",
@@ -711,12 +798,20 @@ def test_transform_artifact_comparison_detects_scope_and_contract_drift(tmp_path
     assert contract_drifted.passed is False
     assert contract_drifted.sidecar_contract_equal is True
     assert contract_drifted.manifest_semantics_equal is False
-    assert any("top-level _contract payload drifted" in diff for diff in contract_drifted.differences)
-    assert any("_provenance.release_contract payload drifted" in diff for diff in contract_drifted.differences)
+    assert any(
+        "top-level _contract payload drifted" in diff
+        for diff in contract_drifted.differences
+    )
+    assert any(
+        "_provenance.release_contract payload drifted" in diff
+        for diff in contract_drifted.differences
+    )
 
 
 def test_equivalence_report_writer_uses_json_safe_report_shape(tmp_path: Path) -> None:
-    tiled_report = compare_tiled_flow_outputs(_tile_results(), _tile_results(candidate=True), full_shape_zyx=FULL_SHAPE_ZYX)
+    tiled_report = compare_tiled_flow_outputs(
+        _tile_results(), _tile_results(candidate=True), full_shape_zyx=FULL_SHAPE_ZYX
+    )
     combined = build_registration_equivalence_report(tiled_flow=tiled_report)
 
     path = write_equivalence_report(tmp_path / "stage18_equivalence.json", combined)

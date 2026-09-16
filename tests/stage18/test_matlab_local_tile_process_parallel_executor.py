@@ -8,7 +8,10 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from pystar._registration_equivalence import compare_local_demons_requests, compare_tiled_flow_outputs
+from pystar._registration_equivalence import (
+    compare_local_demons_requests,
+    compare_tiled_flow_outputs,
+)
 from pystar._registration_tile_executor import (
     MatlabLocalTileResult,
     build_matlab_local_tile_execution_plan,
@@ -20,7 +23,6 @@ from pystar.infrastructure import MatlabLocalParallelConfig, RegistrationConfig
 from pystar.matlab_registration import build_matlab_local_registration_plan
 from pystar.registration import _run_tiled_matlab_demons_registration
 from pystar.tiling import TileLayout, TileSpec, build_yx_tile_layout, stitch_tiles
-
 
 FOV_ID = 7
 ROUND_ID = 2
@@ -79,7 +81,7 @@ def _request(tile: TileSpec) -> dict[str, Any]:
         "compute_tile": tile.as_dict(),
         "runtime": {
             "entrypoint": "pystar_register_local_demons_entry",
-            "manifest_sha256": "sha256:fixture-runtime-manifest",
+            "runtime_manifest": "fixture/runtime_manifest.json",
         },
         "reference_volume_shape_zyx": list(tile.region_shape_zyx),
         "moving_volume_shape_zyx": list(tile.region_shape_zyx),
@@ -126,12 +128,16 @@ def _result(
     return MatlabLocalTileResult(
         tile=tile,
         flow_tile=flow_tile,
-        backend_metadata={} if flow_tile is None else _backend_metadata(tile, flow_tile),
+        backend_metadata={}
+        if flow_tile is None
+        else _backend_metadata(tile, flow_tile),
         total_elapsed_wall_ms=10.0 + float(tile.tile_index),
         extraction_elapsed_wall_ms=1.0,
         backend_call_elapsed_wall_ms=8.0,
         flow_validation_elapsed_wall_ms=1.0,
-        worker_lifecycle=_worker_lifecycle(tile, status=status) if worker_lifecycle is None else worker_lifecycle,
+        worker_lifecycle=_worker_lifecycle(tile, status=status)
+        if worker_lifecycle is None
+        else worker_lifecycle,
         status=status,
         error=None if status == "completed" else "synthetic failure",
     )
@@ -255,7 +261,9 @@ class _WorkerReusableBackend:
         metadata = _backend_metadata(tile, flow)
         metadata["boundary_instrumentation"] = {
             "seam_costs_ms": {
-                "runtime_file_validation_ms": 0.5 if type(self).call_count == 1 else 0.0,
+                "runtime_file_validation_ms": 0.5
+                if type(self).call_count == 1
+                else 0.0,
                 "input_staging_ms": 1.0,
                 "matlab_call_ms": 2.0,
                 "result_validation_ms": 0.25,
@@ -263,9 +271,13 @@ class _WorkerReusableBackend:
             "phase_timings_ms": {"mat_output_load": 0.75},
             "phase_details": {
                 "engine_bootstrap": {
-                    "start_matlab_ms": 3.0 if self.instance_id == 1 and type(self).call_count == 1 else 0.0,
+                    "start_matlab_ms": 3.0
+                    if self.instance_id == 1 and type(self).call_count == 1
+                    else 0.0,
                     "connect_matlab_ms": 0.0,
-                    "addpath_ms": 1.5 if self.instance_id == 1 and type(self).call_count == 1 else 0.0,
+                    "addpath_ms": 1.5
+                    if self.instance_id == 1 and type(self).call_count == 1
+                    else 0.0,
                 }
             },
         }
@@ -311,7 +323,9 @@ def test_registration_config_rejects_parallel_without_matlab_tiled_local() -> No
         _ = RegistrationConfig(
             reference_round=1,
             source=source,
-            local=cast(Any, {"enabled": True, "method": "demons_3d", "provider": "native"}),
+            local=cast(
+                Any, {"enabled": True, "method": "demons_3d", "provider": "native"}
+            ),
             matlab_local_parallel=enabled_parallel,
         )
 
@@ -319,7 +333,9 @@ def test_registration_config_rejects_parallel_without_matlab_tiled_local() -> No
         _ = RegistrationConfig(
             reference_round=1,
             source=source,
-            local=cast(Any, {"enabled": True, "method": "demons_3d", "provider": "matlab"}),
+            local=cast(
+                Any, {"enabled": True, "method": "demons_3d", "provider": "matlab"}
+            ),
             matlab_local_parallel=enabled_parallel,
         )
 
@@ -343,11 +359,21 @@ def test_default_off_path_keeps_serial_backend_loop_and_legacy_summary_shape() -
         diagnostics=None,
     )
 
-    expected = stitch_tiles([(tile, _flow_tile(tile)) for tile in layout.tiles], full_shape_zyx=FULL_SHAPE_ZYX)
+    expected = stitch_tiles(
+        [(tile, _flow_tile(tile)) for tile in layout.tiles],
+        full_shape_zyx=FULL_SHAPE_ZYX,
+    )
     np.testing.assert_array_equal(flow, expected)
-    assert [call["compute_tile"] for call in backend.calls] == [tile.as_dict() for tile in layout.tiles]
+    assert [call["compute_tile"] for call in backend.calls] == [
+        tile.as_dict() for tile in layout.tiles
+    ]
     assert "execution" not in summary
-    assert [tile_summary["tile_index"] for tile_summary in summary["tiles"]] == [1, 2, 3, 4]
+    assert [tile_summary["tile_index"] for tile_summary in summary["tiles"]] == [
+        1,
+        2,
+        3,
+        4,
+    ]
 
 
 def test_tile_execution_plan_preserves_tile_identity_and_extracts_inputs() -> None:
@@ -371,7 +397,9 @@ def test_tile_execution_plan_preserves_tile_identity_and_extracts_inputs() -> No
 
     assert plan.execution_mode == "process_parallel"
     assert plan.worker_count == 2
-    assert [job.tile.as_dict() for job in plan.jobs] == [tile.as_dict() for tile in layout.tiles]
+    assert [job.tile.as_dict() for job in plan.jobs] == [
+        tile.as_dict() for tile in layout.tiles
+    ]
     assert [job.tile_index for job in plan.jobs] == [1, 2, 3, 4]
     for job in plan.jobs:
         assert tuple(job.ref_tile.shape) == job.tile.region_shape_zyx
@@ -391,7 +419,7 @@ def test_actual_matlab_local_plan_carries_stage18a_request_identity() -> None:
     )
     request["runtime"] = {
         "entrypoint": "pystar_register_local_demons_entry",
-        "runtime_manifest_sha256": "sha256:fixture-runtime-manifest",
+        "runtime_manifest": "fixture/runtime_manifest.json",
     }
     request["reference_volume_shape_zyx"] = list(tile.region_shape_zyx)
     request["moving_volume_shape_zyx"] = list(tile.region_shape_zyx)
@@ -445,13 +473,24 @@ def test_parallel_results_are_restored_by_tile_index_before_stitching() -> None:
     assert report.to_dict()["tile_indices"] == [1, 2, 3, 4]
     assert report.to_dict()["worker_lifecycle"]["status"] == "present"
     assert report.to_dict()["worker_lifecycle"]["worker_process_count"] == 2
-    assert report.to_dict()["worker_lifecycle"]["worker_tile_counts"] == {"4300": 2, "4301": 2}
-    stitched = stitch_tiles([(result.tile, cast(FloatArray, result.flow_tile)) for result in ordered], full_shape_zyx=FULL_SHAPE_ZYX)
-    expected = stitch_tiles([(tile, _flow_tile(tile)) for tile in layout.tiles], full_shape_zyx=FULL_SHAPE_ZYX)
+    assert report.to_dict()["worker_lifecycle"]["worker_tile_counts"] == {
+        "4300": 2,
+        "4301": 2,
+    }
+    stitched = stitch_tiles(
+        [(result.tile, cast(FloatArray, result.flow_tile)) for result in ordered],
+        full_shape_zyx=FULL_SHAPE_ZYX,
+    )
+    expected = stitch_tiles(
+        [(tile, _flow_tile(tile)) for tile in layout.tiles],
+        full_shape_zyx=FULL_SHAPE_ZYX,
+    )
     np.testing.assert_array_equal(stitched, expected)
 
 
-def test_worker_local_backend_is_reused_for_multiple_jobs_and_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_worker_local_backend_is_reused_for_multiple_jobs_and_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import pystar._registration_tile_executor as executor_module
 
     layout = _layout()
@@ -474,10 +513,14 @@ def test_worker_local_backend_is_reused_for_multiple_jobs_and_closed(monkeypatch
     _WorkerReusableBackend.close_count = 0
     _WorkerReusableBackend.call_count = 0
     _ = executor_module._close_worker_backend()
-    monkeypatch.setattr(executor_module, "MATLABRegistrationBackend", _WorkerReusableBackend)
+    monkeypatch.setattr(
+        executor_module, "MATLABRegistrationBackend", _WorkerReusableBackend
+    )
 
     try:
-        raw_results = tuple(executor_module._run_matlab_local_tile_job(job) for job in plan.jobs)
+        raw_results = tuple(
+            executor_module._run_matlab_local_tile_job(job) for job in plan.jobs
+        )
         backend_close_ms = executor_module._close_worker_backend()
     finally:
         _ = executor_module._close_worker_backend()
@@ -496,17 +539,39 @@ def test_worker_local_backend_is_reused_for_multiple_jobs_and_closed(monkeypatch
     assert _WorkerReusableBackend.call_count == len(layout.tiles)
     assert backend_close_ms >= 0.0
     lifecycles = [cast(dict[str, Any], result.worker_lifecycle) for result in ordered]
-    assert [lifecycle["worker_backend_reused"] for lifecycle in lifecycles] == [False, True, True, True]
-    assert [lifecycle["worker_backend_reuse_index"] for lifecycle in lifecycles] == [1, 2, 3, 4]
-    assert [lifecycle["worker_tiles_completed"] for lifecycle in lifecycles] == [1, 2, 3, 4]
+    assert [lifecycle["worker_backend_reused"] for lifecycle in lifecycles] == [
+        False,
+        True,
+        True,
+        True,
+    ]
+    assert [lifecycle["worker_backend_reuse_index"] for lifecycle in lifecycles] == [
+        1,
+        2,
+        3,
+        4,
+    ]
+    assert [lifecycle["worker_tiles_completed"] for lifecycle in lifecycles] == [
+        1,
+        2,
+        3,
+        4,
+    ]
     assert lifecycles[0]["backend_construct_ms"] >= 0.0
     assert all(float(lifecycle["backend_close_ms"]) == 0.0 for lifecycle in lifecycles)
     execution = report.to_dict()
-    assert execution["worker_lifecycle"]["worker_backend_reuse"]["first_use_tile_count"] == 1
-    assert execution["worker_lifecycle"]["worker_backend_reuse"]["reused_tile_count"] == 3
+    assert (
+        execution["worker_lifecycle"]["worker_backend_reuse"]["first_use_tile_count"]
+        == 1
+    )
+    assert (
+        execution["worker_lifecycle"]["worker_backend_reuse"]["reused_tile_count"] == 3
+    )
 
 
-def test_worker_backend_init_failure_fails_loudly_without_serial_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_worker_backend_init_failure_fails_loudly_without_serial_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import pystar._registration_tile_executor as executor_module
 
     class FailingBackend:
@@ -654,12 +719,20 @@ def test_synthetic_parallel_path_uses_executor_and_stage18a_equivalence() -> Non
         executor=fake_executor,
     )
 
-    expected = stitch_tiles([(tile, _flow_tile(tile)) for tile in layout.tiles], full_shape_zyx=FULL_SHAPE_ZYX)
+    expected = stitch_tiles(
+        [(tile, _flow_tile(tile)) for tile in layout.tiles],
+        full_shape_zyx=FULL_SHAPE_ZYX,
+    )
     np.testing.assert_array_equal(flow, expected)
     assert summary["execution"]["requested_mode"] == "process_parallel"
     assert summary["execution"]["worker_lifecycle"]["status"] == "present"
     assert summary["execution"]["worker_lifecycle"]["worker_process_count"] == 2
-    assert [tile_summary["tile_index"] for tile_summary in summary["tiles"]] == [1, 2, 3, 4]
+    assert [tile_summary["tile_index"] for tile_summary in summary["tiles"]] == [
+        1,
+        2,
+        3,
+        4,
+    ]
 
     serial_rows = [
         {"tile": tile, "flow_tile": _flow_tile(tile), "request": _request(tile)}
@@ -669,7 +742,9 @@ def test_synthetic_parallel_path_uses_executor_and_stage18a_equivalence() -> Non
         {"tile": tile, "flow_tile": _flow_tile(tile), "request": _request(tile)}
         for tile in reversed(layout.tiles)
     ]
-    report = compare_tiled_flow_outputs(serial_rows, candidate_rows, full_shape_zyx=FULL_SHAPE_ZYX)
+    report = compare_tiled_flow_outputs(
+        serial_rows, candidate_rows, full_shape_zyx=FULL_SHAPE_ZYX
+    )
     assert report.passed is True
     assert report.candidate_order_normalized is True
 
@@ -679,7 +754,9 @@ def test_executor_sequence_equivalence_helper_delegates_to_stage18a() -> None:
     serial = tuple(_result(tile) for tile in layout.tiles)
     candidate = tuple(_result(tile) for tile in reversed(layout.tiles))
 
-    report = compare_tile_result_sequence(serial, candidate, full_shape_zyx=FULL_SHAPE_ZYX)
+    report = compare_tile_result_sequence(
+        serial, candidate, full_shape_zyx=FULL_SHAPE_ZYX
+    )
 
     assert report.passed is True
     assert report.candidate_order_normalized is True

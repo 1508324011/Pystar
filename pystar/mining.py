@@ -1,42 +1,38 @@
 # pystar/mining.py
 import os
 import time
-from contextlib import contextmanager
-from json import loads
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from typing import Any, Optional
+from importlib import import_module
+from json import loads
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
-from importlib import import_module
-from pathlib import Path
+
 from ._artifact_schemas import (
     SpotTableSchema,
-    build_intensity_matrix_spec,
     build_intensity_matrix_metadata_payload,
-    build_spot_row_lineage,
+    build_intensity_matrix_spec,
     intensity_matrix_metadata_expected_description,
     intensity_matrix_metadata_path,
-    spot_row_lineage_from_intensity_metadata_payload,
     validate_intensity_matrix,
     validate_intensity_matrix_consumer_contract,
     validate_intensity_matrix_metadata_payload,
-    validate_spot_row_lineage_consumer_contract,
     validate_spot_table,
     wrap_payload_read_error,
     wrap_table_read_error,
 )
 from ._registration_performance import array_diagnostics_descriptor
-from .infrastructure import ExperimentConfig
-from .runtime_artifacts import is_explicit_global_only_transform
 from .extraction_utils import (
     RoundExtractionTransformPlan,
-    _CoordinateMappingSamplingPlan,
-    _ImageWarpSamplingPlan,
     _build_coordinate_mapping_sampling_plan,
     _build_image_warp_sampling_plan,
+    _CoordinateMappingSamplingPlan,
+    _ImageWarpSamplingPlan,
     build_round_extraction_transform_plan,
     coords_within_transform_scope,
     get_transform_scope,
@@ -44,21 +40,24 @@ from .extraction_utils import (
     require_coords_within_transform_scope,
     warp_volume_to_reference,
 )
+from .infrastructure import ExperimentConfig
 from .io import (
     ImageLoader,
+    get_fov_output_structure,
     get_matlab_stage_contract,
     load_transform_manifest,
     materialize_round_transform_entry,
     validate_scope_contract,
 )
-from .io import get_fov_output_structure
 from .matlab_engine_bootstrap import (
     MatlabSharedSessionOwner,
     merge_matlab_session_lifecycle_summaries,
     summarize_matlab_boundary_traces,
 )
 from .matlab_extraction import MATLABExtractionBackend
+from .runtime_artifacts import is_explicit_global_only_transform
 from .serialization import write_backend_metadata
+
 # visualization 模块保留引用，按需导入即可
 
 
@@ -274,12 +273,12 @@ class SignalMiner:
     def __init__(
         self,
         config: ExperimentConfig,
-        matlab_session_owner: Optional[MatlabSharedSessionOwner] = None,
+        matlab_session_owner: MatlabSharedSessionOwner | None = None,
     ):
         self.cfg = config
         self.loader = ImageLoader(config)
         self._matlab_session_owner = matlab_session_owner
-        self._matlab_backend: Optional[MATLABExtractionBackend] = None
+        self._matlab_backend: MATLABExtractionBackend | None = None
         self._last_extraction_profile: dict[str, Any] | None = None
 
     def close(self) -> None:
@@ -292,10 +291,8 @@ class SignalMiner:
             self._matlab_backend = None
 
     def __del__(self) -> None:  # pragma: no cover - best effort cleanup
-        try:
+        with suppress(Exception):
             self.close()
-        except Exception:
-            pass
 
     def _get_matlab_backend(self) -> MATLABExtractionBackend:
         if self._matlab_backend is None:
@@ -585,7 +582,7 @@ class SignalMiner:
         round_id: int,
         channel_id: int,
         profiler: _ExtractionHotPathProfiler,
-    ) -> tuple[Any, Optional[dict[str, Any]]]:
+    ) -> tuple[Any, dict[str, Any] | None]:
         expected_semantics = self._expected_field_semantics()
         backend = self._get_matlab_backend()
 
@@ -658,7 +655,7 @@ class SignalMiner:
         coordinate_mapping_sampling_plan: _CoordinateMappingSamplingPlan | None = None,
         image_warp_sampling_plan: _ImageWarpSamplingPlan | None = None,
         route: _ExtractionRoute | None = None,
-    ) -> tuple[Any, Optional[dict[str, Any]]]:
+    ) -> tuple[Any, dict[str, Any] | None]:
         """Extract one `(N_spots,)` intensity vector for one round/channel.
 
         `img_vol` is a cleaned moving-round volume. `ref_coords` are already
@@ -713,27 +710,6 @@ class SignalMiner:
             f"Unsupported extraction provider: {resolved_route.provider!r}"
         )
 
-    def _require_persisted_spot_row_lineage(
-        self,
-        metadata_payload: dict[str, Any],
-        *,
-        fov_id: int,
-        metadata_path: Path,
-        context: str,
-    ) -> Any:
-        persisted_lineage = spot_row_lineage_from_intensity_metadata_payload(
-            metadata_payload,
-            fov_id=fov_id,
-            path=metadata_path,
-            context=context,
-        )
-        if persisted_lineage is None:
-            raise ValueError(
-                f"FOV {fov_id} intensity metadata sidecar at {metadata_path} is missing spot_row_lineage during "
-                f"{context}; newly persisted mining artifacts must carry explicit row-lineage metadata"
-            )
-        return persisted_lineage
-
     def mine_fov(self, fov_id: int):
         """Run signal extraction for every configured round/channel in one FOV.
 
@@ -773,12 +749,6 @@ class SignalMiner:
                 path=spots_path,
                 context="mining load",
             )
-            spot_row_lineage = build_spot_row_lineage(
-                spots_df,
-                fov_id=fov_id,
-                path=spots_path,
-                context="mining row-lineage build",
-            )
         with profiler.record("transform_manifest_load"):
             transforms = self._load_transforms(fov_id)
 
@@ -787,12 +757,12 @@ class SignalMiner:
 
         # Filters channels
         roles = self.cfg.dataset.channel_roles
-        all_channels = sorted(list(roles.keys()))
+        all_channels = sorted(roles)
         channels = [c for c in all_channels if roles.get(c) == "seq"]
 
         print(f" [Miner] Channels to extract: {channels}")
 
-        rounds = sorted(list(self.cfg.dataset.round_structure.keys()))
+        rounds = sorted(self.cfg.dataset.round_structure)
         round_transform_plans: dict[int, RoundExtractionTransformPlan] = {}
         for r_id in rounds:
             if r_id not in transforms:
@@ -1040,9 +1010,7 @@ class SignalMiner:
             path=out_name,
             context="mining save",
         )
-        metadata_payload = build_intensity_matrix_metadata_payload(
-            matrix_spec, spot_row_lineage=spot_row_lineage
-        )
+        metadata_payload = build_intensity_matrix_metadata_payload(matrix_spec)
         persisted_spec = validate_intensity_matrix_metadata_payload(
             metadata_payload,
             fov_id=fov_id,
@@ -1055,20 +1023,6 @@ class SignalMiner:
             path=metadata_path,
             context="mining metadata save",
             matrix_path=out_name,
-        )
-        persisted_lineage = self._require_persisted_spot_row_lineage(
-            metadata_payload,
-            fov_id=fov_id,
-            metadata_path=metadata_path,
-            context="mining metadata save",
-        )
-        validate_spot_row_lineage_consumer_contract(
-            persisted_lineage,
-            spot_row_lineage,
-            fov_id=fov_id,
-            path=metadata_path,
-            context="mining metadata save",
-            spot_path=spots_path,
         )
         with profiler.record("write_outputs", artifact="intensity_matrix"):
             if isinstance(intensity_matrix, np.memmap):
@@ -1103,20 +1057,6 @@ class SignalMiner:
             path=metadata_path,
             context="mining metadata save",
             matrix_path=out_name,
-        )
-        reloaded_lineage = self._require_persisted_spot_row_lineage(
-            persisted_metadata,
-            fov_id=fov_id,
-            metadata_path=metadata_path,
-            context="mining metadata save",
-        )
-        validate_spot_row_lineage_consumer_contract(
-            reloaded_lineage,
-            spot_row_lineage,
-            fov_id=fov_id,
-            path=metadata_path,
-            context="mining metadata save",
-            spot_path=spots_path,
         )
         _ = validate_intensity_matrix(
             intensity_matrix,

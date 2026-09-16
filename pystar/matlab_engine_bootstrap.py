@@ -11,7 +11,6 @@ behavior.
 from __future__ import annotations
 
 import importlib
-import hashlib
 import json
 import os
 import platform
@@ -21,12 +20,13 @@ import sys
 import time
 import uuid
 import warnings
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence, cast
+from typing import Any, cast
 
 from .serialization import json_safe
-
 
 MATLAB_ROOT_ENV_KEYS = (
     "PYSTAR_MATLAB_ROOT",
@@ -89,7 +89,7 @@ def _format_exception_message(prefix: str, exc: Exception) -> str:
 
 
 def _zeroed_metric_map(keys: Sequence[str]) -> dict[str, float]:
-    return {key: 0.0 for key in keys}
+    return dict.fromkeys(keys, 0.0)
 
 
 def _metric_as_float(value: Any) -> float:
@@ -101,7 +101,12 @@ def _count_as_int(value: Any) -> int:
 
 
 def _earlier_iso_timestamp(current: Any, candidate: Any) -> str | None:
-    if isinstance(current, str) and current and isinstance(candidate, str) and candidate:
+    if (
+        isinstance(current, str)
+        and current
+        and isinstance(candidate, str)
+        and candidate
+    ):
         return min(current, candidate)
     if isinstance(current, str) and current:
         return current
@@ -111,7 +116,12 @@ def _earlier_iso_timestamp(current: Any, candidate: Any) -> str | None:
 
 
 def _later_iso_timestamp(current: Any, candidate: Any) -> str | None:
-    if isinstance(current, str) and current and isinstance(candidate, str) and candidate:
+    if (
+        isinstance(current, str)
+        and current
+        and isinstance(candidate, str)
+        and candidate
+    ):
         return max(current, candidate)
     if isinstance(candidate, str) and candidate:
         return candidate
@@ -132,7 +142,9 @@ def _session_timing_totals(snapshot: Mapping[str, Any] | None) -> dict[str, floa
     return totals
 
 
-def _accumulate_metric_map(target: dict[str, float], source: Mapping[str, Any], *, mode: str) -> None:
+def _accumulate_metric_map(
+    target: dict[str, float], source: Mapping[str, Any], *, mode: str
+) -> None:
     for key in target:
         value = _metric_as_float(source.get(key))
         if mode == "sum":
@@ -175,7 +187,9 @@ def _normalize_session_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any] |
     return normalized
 
 
-def _merge_session_snapshot(current: Mapping[str, Any], candidate: Mapping[str, Any]) -> dict[str, Any]:
+def _merge_session_snapshot(
+    current: Mapping[str, Any], candidate: Mapping[str, Any]
+) -> dict[str, Any]:
     merged = dict(current)
     merged["session_started_at"] = _earlier_iso_timestamp(
         current.get("session_started_at"),
@@ -190,7 +204,9 @@ def _merge_session_snapshot(current: Mapping[str, Any], candidate: Mapping[str, 
         candidate.get("session_last_teardown_at"),
     )
     for key in MATLAB_SESSION_COUNT_KEYS:
-        merged[key] = max(_count_as_int(current.get(key)), _count_as_int(candidate.get(key)))
+        merged[key] = max(
+            _count_as_int(current.get(key)), _count_as_int(candidate.get(key))
+        )
 
     merged_timing = _session_timing_totals(current)
     _accumulate_metric_map(merged_timing, _session_timing_totals(candidate), mode="max")
@@ -204,7 +220,9 @@ def _merge_session_snapshot(current: Mapping[str, Any], candidate: Mapping[str, 
     return merged
 
 
-def summarize_matlab_session_snapshots(snapshots: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+def summarize_matlab_session_snapshots(
+    snapshots: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
     """Merge raw session lifecycle snapshots by MATLAB session id."""
 
     merged_sessions: dict[str, dict[str, Any]] = {}
@@ -214,17 +232,39 @@ def summarize_matlab_session_snapshots(snapshots: Sequence[Mapping[str, Any]]) -
             continue
         session_id = str(normalized["session_id"])
         existing = merged_sessions.get(session_id)
-        merged_sessions[session_id] = normalized if existing is None else _merge_session_snapshot(existing, normalized)
+        merged_sessions[session_id] = (
+            normalized
+            if existing is None
+            else _merge_session_snapshot(existing, normalized)
+        )
 
     if not merged_sessions:
         return None
 
     sessions = [merged_sessions[session_id] for session_id in sorted(merged_sessions)]
-    aggregate_counts = {key: 0 for key in MATLAB_SESSION_COUNT_KEYS}
+    aggregate_counts = dict.fromkeys(MATLAB_SESSION_COUNT_KEYS, 0)
     aggregate_timing_ms = _zeroed_metric_map(MATLAB_SESSION_TIMING_KEYS)
-    consumers = sorted({str(item["consumer"]) for item in sessions if isinstance(item.get("consumer"), str) and item["consumer"]})
-    runtime_paths = sorted({str(item["runtime_path"]) for item in sessions if isinstance(item.get("runtime_path"), str) and item["runtime_path"]})
-    entrypoints = sorted({str(item["entrypoint"]) for item in sessions if isinstance(item.get("entrypoint"), str) and item["entrypoint"]})
+    consumers = sorted(
+        {
+            str(item["consumer"])
+            for item in sessions
+            if isinstance(item.get("consumer"), str) and item["consumer"]
+        }
+    )
+    runtime_paths = sorted(
+        {
+            str(item["runtime_path"])
+            for item in sessions
+            if isinstance(item.get("runtime_path"), str) and item["runtime_path"]
+        }
+    )
+    entrypoints = sorted(
+        {
+            str(item["entrypoint"])
+            for item in sessions
+            if isinstance(item.get("entrypoint"), str) and item["entrypoint"]
+        }
+    )
 
     sessions_with_reuse = 0
     sessions_with_bootstrap = 0
@@ -232,7 +272,9 @@ def summarize_matlab_session_snapshots(snapshots: Sequence[Mapping[str, Any]]) -
     for item in sessions:
         for key in MATLAB_SESSION_COUNT_KEYS:
             aggregate_counts[key] += _count_as_int(item.get(key))
-        _accumulate_metric_map(aggregate_timing_ms, _session_timing_totals(item), mode="sum")
+        _accumulate_metric_map(
+            aggregate_timing_ms, _session_timing_totals(item), mode="sum"
+        )
         if _count_as_int(item.get("engine_reuse_count")) > 0:
             sessions_with_reuse += 1
         if _count_as_int(item.get("engine_bootstrap_count")) > 0:
@@ -256,14 +298,23 @@ def summarize_matlab_session_snapshots(snapshots: Sequence[Mapping[str, Any]]) -
     }
 
 
-def summarize_matlab_session_lifecycle(traces: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+def summarize_matlab_session_lifecycle(
+    traces: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
     """Summarize MATLAB Engine lifecycle data embedded in boundary traces."""
 
-    snapshots = [snapshot for trace in traces for snapshot in [_session_snapshot_from_trace(trace)] if isinstance(snapshot, Mapping)]
+    snapshots = [
+        snapshot
+        for trace in traces
+        for snapshot in [_session_snapshot_from_trace(trace)]
+        if isinstance(snapshot, Mapping)
+    ]
     return summarize_matlab_session_snapshots(snapshots)
 
 
-def merge_matlab_session_lifecycle_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+def merge_matlab_session_lifecycle_summaries(
+    summaries: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
     """Merge already-normalized lifecycle summaries across stages or FOVs."""
 
     session_snapshots: list[Mapping[str, Any]] = []
@@ -337,7 +388,9 @@ def detect_matlab_root() -> Path | None:
     return None
 
 
-def configure_matlab_engine_environment(*, matlab_root: Path | None = None) -> dict[str, Any]:
+def configure_matlab_engine_environment(
+    *, matlab_root: Path | None = None
+) -> dict[str, Any]:
     """Expose MATLAB Engine paths to the current Python process.
 
     The function mutates `sys.path` and `MWE_INSTALL` only when a usable MATLAB
@@ -345,7 +398,9 @@ def configure_matlab_engine_environment(*, matlab_root: Path | None = None) -> d
     be embedded in provider diagnostics and CLI probes.
     """
 
-    resolved_root = matlab_root.resolve() if matlab_root is not None else detect_matlab_root()
+    resolved_root = (
+        matlab_root.resolve() if matlab_root is not None else detect_matlab_root()
+    )
     status: dict[str, Any] = {
         "matlab_root": None,
         "engine_dist_path": None,
@@ -362,8 +417,7 @@ def configure_matlab_engine_environment(*, matlab_root: Path | None = None) -> d
     engine_dist, engine_binary_dir = _engine_paths_for_root(resolved_root)
     if not engine_dist.is_dir() or not engine_binary_dir.is_dir():
         status["reason"] = (
-            "Detected MATLAB root is missing Python Engine files: "
-            f"{resolved_root}"
+            f"Detected MATLAB root is missing Python Engine files: {resolved_root}"
         )
         return status
 
@@ -389,7 +443,9 @@ def configure_matlab_engine_environment(*, matlab_root: Path | None = None) -> d
     return status
 
 
-def load_matlab_engine_factory(*, consumer: str) -> tuple[Callable[[], Any], dict[str, Any]]:
+def load_matlab_engine_factory(
+    *, consumer: str
+) -> tuple[Callable[[], Any], dict[str, Any]]:
     """Resolve `matlab.engine.start_matlab` and report bootstrap discovery timings."""
 
     configure_started = time.perf_counter()
@@ -402,9 +458,7 @@ def load_matlab_engine_factory(*, consumer: str) -> tuple[Callable[[], Any], dic
     except ImportError as exc:
         matlab_root = status.get("matlab_root")
         if matlab_root is None:
-            hint = (
-                "No MATLAB installation could be discovered from environment variables or `matlab` on PATH."
-            )
+            hint = "No MATLAB installation could be discovered from environment variables or `matlab` on PATH."
         else:
             hint = (
                 "Detected MATLAB root "
@@ -419,7 +473,9 @@ def load_matlab_engine_factory(*, consumer: str) -> tuple[Callable[[], Any], dic
     resolve_started = time.perf_counter()
     start_matlab = getattr(matlab_engine, "start_matlab", None)
     if start_matlab is None or not callable(start_matlab):
-        raise RuntimeError("Imported 'matlab.engine' module does not expose callable start_matlab()")
+        raise RuntimeError(
+            "Imported 'matlab.engine' module does not expose callable start_matlab()"
+        )
     factory_resolution_ms = _elapsed_ms(resolve_started)
 
     return start_matlab, {
@@ -431,7 +487,9 @@ def load_matlab_engine_factory(*, consumer: str) -> tuple[Callable[[], Any], dic
     }
 
 
-def load_matlab_engine_module_with_metrics(*, consumer: str) -> tuple[Any, dict[str, Any]]:
+def load_matlab_engine_module_with_metrics(
+    *, consumer: str
+) -> tuple[Any, dict[str, Any]]:
     """Resolve the `matlab.engine` module and shared-session callables."""
 
     configure_started = time.perf_counter()
@@ -444,9 +502,7 @@ def load_matlab_engine_module_with_metrics(*, consumer: str) -> tuple[Any, dict[
     except ImportError as exc:
         matlab_root = status.get("matlab_root")
         if matlab_root is None:
-            hint = (
-                "No MATLAB installation could be discovered from environment variables or `matlab` on PATH."
-            )
+            hint = "No MATLAB installation could be discovered from environment variables or `matlab` on PATH."
         else:
             hint = (
                 "Detected MATLAB root "
@@ -462,7 +518,9 @@ def load_matlab_engine_module_with_metrics(*, consumer: str) -> tuple[Any, dict[
     for function_name in ("find_matlab", "connect_matlab", "start_matlab"):
         candidate = getattr(matlab_engine, function_name, None)
         if candidate is None or not callable(candidate):
-            raise RuntimeError(f"Imported 'matlab.engine' module does not expose callable {function_name}()")
+            raise RuntimeError(
+                f"Imported 'matlab.engine' module does not expose callable {function_name}()"
+            )
     factory_resolution_ms = _elapsed_ms(resolve_started)
 
     return matlab_engine, {
@@ -483,9 +541,7 @@ def load_matlab_engine_module(*, consumer: str) -> Any:
     except ImportError as exc:
         matlab_root = status.get("matlab_root")
         if matlab_root is None:
-            hint = (
-                "No MATLAB installation could be discovered from environment variables or `matlab` on PATH."
-            )
+            hint = "No MATLAB installation could be discovered from environment variables or `matlab` on PATH."
         else:
             hint = (
                 "Detected MATLAB root "
@@ -556,7 +612,7 @@ def close_matlab_engine_best_effort(engine: Any, *, consumer: str) -> str | None
                 f"{consumer} completed. Dropping the engine handle without reclassifying the completed "
                 f"run as failed. Original error: {detail}"
             )
-        warnings.warn(message)
+        warnings.warn(message, stacklevel=2)
         return message
 
 
@@ -564,8 +620,6 @@ PYSTAR_SENTINEL_SCHEMA_VERSION = "1.0"
 PYSTAR_SENTINEL_APPDATA_KEY = "PyStarSession"
 MATLAB_SHARED_SESSION_NAME_MAX_LENGTH = 63
 _GENERATED_SHARED_SESSION_PREFIX = "pystar"
-_TRUNCATED_SESSION_COMPONENT_DIGEST_LENGTH = 6
-_MIN_GENERATED_SESSION_COMPONENT_LENGTH = 8
 
 
 def _pystar_source_root() -> Path:
@@ -582,50 +636,21 @@ def _sanitize_session_name_component(value: str) -> str:
     return cleaned or "config"
 
 
-def _truncate_session_name_component(component: str, *, max_length: int) -> str:
-    if max_length < 1:
-        raise ValueError("Generated MATLAB shared-session name has no room for a deterministic identity component")
-    if len(component) <= max_length:
-        return component
-
-    digest = hashlib.sha256(component.encode("utf-8")).hexdigest()[:_TRUNCATED_SESSION_COMPONENT_DIGEST_LENGTH]
-    if max_length <= len(digest):
-        return digest[:max_length]
-
-    prefix_length = max_length - len(digest) - 1
-    prefix = component[:prefix_length].rstrip("_")
-    if not prefix:
-        return digest[:max_length]
-    return f"{prefix}_{digest}"
-
-
-def _generated_shared_session_name(config_stem: str, config_hash: str, run_id: str) -> str:
+def _generated_shared_session_name(config_stem: str, run_id: str) -> str:
     prefix = _GENERATED_SHARED_SESSION_PREFIX
     config_stem = _sanitize_session_name_component(config_stem)
-    config_hash = _sanitize_session_name_component(config_hash)
     run_id = _sanitize_session_name_component(run_id)
-    generated = f"{prefix}_{config_stem}_{config_hash}_{run_id}"
-    if len(generated) <= MATLAB_SHARED_SESSION_NAME_MAX_LENGTH:
-        return generated
-
-    component_budget = MATLAB_SHARED_SESSION_NAME_MAX_LENGTH - len(prefix) - len(config_hash) - 3
-    if component_budget < 2:
+    stem_budget = MATLAB_SHARED_SESSION_NAME_MAX_LENGTH - len(prefix) - len(run_id) - 2
+    if stem_budget < 1:
         raise ValueError(
-            "Generated MATLAB shared-session name cannot fit MATLAB namelengthmax while preserving "
-            f"the deterministic config hash {config_hash!r}"
+            "Generated MATLAB shared-session run ID exceeds MATLAB namelengthmax"
         )
-
-    min_stem_budget = min(_MIN_GENERATED_SESSION_COMPONENT_LENGTH, max(1, component_budget // 2))
-    max_run_id_budget = component_budget - min_stem_budget
-    if len(run_id) > max_run_id_budget:
-        run_id = _truncate_session_name_component(run_id, max_length=max_run_id_budget)
-
-    config_stem_budget = component_budget - len(run_id)
-    config_stem = _truncate_session_name_component(config_stem, max_length=config_stem_budget)
-    return f"{prefix}_{config_stem}_{config_hash}_{run_id}"
+    return f"{prefix}_{config_stem[:stem_budget]}_{run_id}"
 
 
-def _validate_shared_session_name(name: str, *, label: str = "MATLAB shared-session name") -> str:
+def _validate_shared_session_name(
+    name: str, *, label: str = "MATLAB shared-session name"
+) -> str:
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"{label} must be a non-empty string")
     normalized = name.strip()
@@ -640,17 +665,6 @@ def _validate_shared_session_name(name: str, *, label: str = "MATLAB shared-sess
             f"got {name!r}"
         )
     return normalized
-
-
-def _config_hash8(config: Any) -> str:
-    raw_hash = getattr(config, "config_sha256", None)
-    if not isinstance(raw_hash, str) or not raw_hash.strip():
-        return "nohash"
-    digest = raw_hash.strip()
-    if digest.startswith("sha256:"):
-        digest = digest.split(":", 1)[1]
-    digest = re.sub(r"[^A-Fa-f0-9]", "", digest)
-    return digest[:8].lower() if digest else "nohash"
 
 
 def _config_stem(config: Any) -> str:
@@ -678,7 +692,11 @@ def _run_id() -> tuple[str, str]:
 def resolve_matlab_shared_session_name(config: Any) -> dict[str, str]:
     """Return the exact deterministic shared MATLAB Engine session identity."""
 
-    shared_cfg = getattr(getattr(getattr(config, "providers", None), "matlab", None), "shared_session", None)
+    shared_cfg = getattr(
+        getattr(getattr(config, "providers", None), "matlab", None),
+        "shared_session",
+        None,
+    )
     configured_name = getattr(shared_cfg, "name", None)
     if isinstance(configured_name, str) and configured_name.strip():
         return {
@@ -691,9 +709,11 @@ def resolve_matlab_shared_session_name(config: Any) -> dict[str, str]:
         }
 
     run_id, run_id_source = _run_id()
-    generated = _generated_shared_session_name(_config_stem(config), _config_hash8(config), run_id)
+    generated = _generated_shared_session_name(_config_stem(config), run_id)
     return {
-        "name": _validate_shared_session_name(generated, label="generated MATLAB shared-session name"),
+        "name": _validate_shared_session_name(
+            generated, label="generated MATLAB shared-session name"
+        ),
         "name_source": "generated",
         "run_id_source": run_id_source,
     }
@@ -702,7 +722,11 @@ def resolve_matlab_shared_session_name(config: Any) -> dict[str, str]:
 def should_use_shared_matlab_session(config: Any) -> bool:
     """Return true when shared MATLAB sessions are both enabled and needed."""
 
-    shared_cfg = getattr(getattr(getattr(config, "providers", None), "matlab", None), "shared_session", None)
+    shared_cfg = getattr(
+        getattr(getattr(config, "providers", None), "matlab", None),
+        "shared_session",
+        None,
+    )
     if not bool(getattr(shared_cfg, "enabled", False)):
         return False
     pipeline = getattr(config, "pipeline", None)
@@ -762,14 +786,21 @@ def _declares_true_python_attribute(engine: Any, attribute_name: str) -> bool:
 
 
 def _uses_explicit_fake_sentinel_seam(engine: Any) -> bool:
-    return _declares_true_python_attribute(engine, "_pystar_fake_engine") or _declares_true_python_attribute(
+    return _declares_true_python_attribute(
+        engine, "_pystar_fake_engine"
+    ) or _declares_true_python_attribute(
         engine,
         "_pystar_fake_sentinel_seam",
     )
 
 
-def _fake_sentinel_callable(engine: Any, attribute_name: str) -> Callable[..., Any] | None:
-    if not (_uses_explicit_fake_sentinel_seam(engine) or _declares_python_attribute(engine, attribute_name)):
+def _fake_sentinel_callable(
+    engine: Any, attribute_name: str
+) -> Callable[..., Any] | None:
+    if not (
+        _uses_explicit_fake_sentinel_seam(engine)
+        or _declares_python_attribute(engine, attribute_name)
+    ):
         return None
     candidate = getattr(engine, attribute_name, None)
     return candidate if callable(candidate) else None
@@ -791,9 +822,13 @@ def _read_pystar_sentinel(engine: Any) -> dict[str, Any] | None:
     try:
         decoded = json.loads(payload)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("MATLAB shared-session sentinel exists but is not valid JSON") from exc
+        raise RuntimeError(
+            "MATLAB shared-session sentinel exists but is not valid JSON"
+        ) from exc
     if not isinstance(decoded, Mapping):
-        raise RuntimeError("MATLAB shared-session sentinel must decode to a JSON object")
+        raise RuntimeError(
+            "MATLAB shared-session sentinel must decode to a JSON object"
+        )
     return dict(decoded)
 
 
@@ -804,7 +839,9 @@ def _write_pystar_sentinel(engine: Any, sentinel: Mapping[str, Any]) -> None:
         return
 
     key = _matlab_single_quote(PYSTAR_SENTINEL_APPDATA_KEY)
-    payload = _matlab_single_quote(json.dumps(json_safe(dict(sentinel)), sort_keys=True))
+    payload = _matlab_single_quote(
+        json.dumps(json_safe(dict(sentinel)), sort_keys=True)
+    )
     engine.eval(
         f"setappdata(0, '{key}', jsondecode('{payload}'))",
         nargout=0,
@@ -822,10 +859,10 @@ def _sentinel_identity(session_name: str) -> dict[str, str]:
 
 def _safe_config_reference(config: Any) -> dict[str, str | None]:
     config_source_path = getattr(config, "config_source_path", None)
-    config_hash = getattr(config, "config_sha256", None)
     return {
-        "config_source_path": None if config_source_path is None else str(config_source_path),
-        "config_hash": config_hash if isinstance(config_hash, str) else None,
+        "config_source_path": None
+        if config_source_path is None
+        else str(config_source_path),
     }
 
 
@@ -849,13 +886,14 @@ def _shared_metadata_from_acquire_record(record: Mapping[str, Any]) -> dict[str,
         "pystar_source_root",
         "matlab_runtime_root",
         "config_source_path",
-        "config_hash",
         "run_id_source",
     )
     return {key: record.get(key) for key in keys if key in record}
 
 
-def _record_shared_session_on_lifecycle(session: dict[str, Any], record: Mapping[str, Any]) -> None:
+def _record_shared_session_on_lifecycle(
+    session: dict[str, Any], record: Mapping[str, Any]
+) -> None:
     session["shared_session"] = _shared_metadata_from_acquire_record(record)
 
 
@@ -877,7 +915,9 @@ def record_matlab_session_shared_owner_acquire(
             "shared_session_name": details.get("shared_session_name"),
         }
     else:
-        session["engine_bootstrap_count"] = int(session.get("engine_bootstrap_count", 0)) + 1
+        session["engine_bootstrap_count"] = (
+            int(session.get("engine_bootstrap_count", 0)) + 1
+        )
         session["last_bootstrap"] = details
         if session.get("session_started_at") is None:
             session["session_started_at"] = measured_at
@@ -890,7 +930,9 @@ def record_matlab_session_shared_owner_acquire(
     for key in MATLAB_SESSION_TIMING_KEYS:
         if key == "teardown_ms":
             continue
-        timing_totals[key] = round(timing_totals[key] + _metric_as_float(details.get(key)), 3)
+        timing_totals[key] = round(
+            timing_totals[key] + _metric_as_float(details.get(key)), 3
+        )
     session["aggregate_timing_ms"] = timing_totals
     _record_shared_session_on_lifecycle(session, details)
     return details
@@ -909,13 +951,18 @@ class MatlabSharedSessionOwner:
         config_reference: Mapping[str, str | None] | None = None,
         run_id_source: str = "unknown",
         fov_id: int | None = None,
-        engine_module_loader: Callable[[str], tuple[Any, Mapping[str, Any]]] | None = None,
+        engine_module_loader: Callable[[str], tuple[Any, Mapping[str, Any]]]
+        | None = None,
     ) -> None:
         self.session_name = _validate_shared_session_name(session_name)
         if lifetime not in {"run", "fov"}:
-            raise ValueError(f"MATLAB shared-session lifetime must be 'run' or 'fov', got {lifetime!r}")
+            raise ValueError(
+                f"MATLAB shared-session lifetime must be 'run' or 'fov', got {lifetime!r}"
+            )
         if health_check_timeout_s <= 0:
-            raise ValueError("MATLAB shared-session health_check_timeout_s must be positive")
+            raise ValueError(
+                "MATLAB shared-session health_check_timeout_s must be positive"
+            )
         self.name_source = name_source
         self.lifetime = lifetime
         self.health_check_timeout_s = float(health_check_timeout_s)
@@ -938,28 +985,37 @@ class MatlabSharedSessionOwner:
         config: Any,
         *,
         fov_id: int | None = None,
-        engine_module_loader: Callable[[str], tuple[Any, Mapping[str, Any]]] | None = None,
-    ) -> "MatlabSharedSessionOwner":
-        shared_cfg = getattr(getattr(getattr(config, "providers", None), "matlab", None), "shared_session", None)
+        engine_module_loader: Callable[[str], tuple[Any, Mapping[str, Any]]]
+        | None = None,
+    ) -> MatlabSharedSessionOwner:
+        shared_cfg = getattr(
+            getattr(getattr(config, "providers", None), "matlab", None),
+            "shared_session",
+            None,
+        )
         identity = resolve_matlab_shared_session_name(config)
         return cls(
             session_name=identity["name"],
             name_source=identity["name_source"],
             lifetime=str(getattr(shared_cfg, "lifetime", "run")),
-            health_check_timeout_s=float(getattr(shared_cfg, "health_check_timeout_s", 30.0)),
+            health_check_timeout_s=float(
+                getattr(shared_cfg, "health_check_timeout_s", 30.0)
+            ),
             config_reference=_safe_config_reference(config),
             run_id_source=identity["run_id_source"],
             fov_id=fov_id,
             engine_module_loader=engine_module_loader,
         )
 
-    def __enter__(self) -> "MatlabSharedSessionOwner":
+    def __enter__(self) -> MatlabSharedSessionOwner:
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, traceback_obj: Any) -> None:
         self.close()
 
-    def _base_acquire_record(self, *, consumer: str, runtime_dir: Path, entrypoint: str) -> dict[str, Any]:
+    def _base_acquire_record(
+        self, *, consumer: str, runtime_dir: Path, entrypoint: str
+    ) -> dict[str, Any]:
         identity = _sentinel_identity(self.session_name)
         return {
             "schema_version": "1.0",
@@ -980,7 +1036,9 @@ class MatlabSharedSessionOwner:
             **self.config_reference,
         }
 
-    def _apply_runtime_path(self, engine: Any, runtime_dir: Path, *, addpath_failure_prefix: str) -> float:
+    def _apply_runtime_path(
+        self, engine: Any, runtime_dir: Path, *, addpath_failure_prefix: str
+    ) -> float:
         runtime_key = str(runtime_dir.resolve())
         if runtime_key in self._runtime_dirs_added:
             return 0.0
@@ -998,7 +1056,9 @@ class MatlabSharedSessionOwner:
         self._runtime_dirs_added.add(runtime_key)
         return addpath_ms
 
-    def _resolve_entrypoint(self, engine: Any, entrypoint: str, runtime_dir: Path) -> Any:
+    def _resolve_entrypoint(
+        self, engine: Any, entrypoint: str, runtime_dir: Path
+    ) -> Any:
         try:
             return getattr(engine, entrypoint)
         except AttributeError as exc:
@@ -1018,7 +1078,11 @@ class MatlabSharedSessionOwner:
         liveness_started = time.perf_counter()
         try:
             version_callable = getattr(engine, "version", None)
-            matlab_version = version_callable(nargout=1) if callable(version_callable) else engine.eval("version", nargout=1)
+            matlab_version = (
+                version_callable(nargout=1)
+                if callable(version_callable)
+                else engine.eval("version", nargout=1)
+            )
         except Exception as exc:
             raise RuntimeError(
                 f"MATLAB shared session '{self.session_name}' failed liveness/version health check"
@@ -1036,7 +1100,10 @@ class MatlabSharedSessionOwner:
         sentinel_identity_match = True
         if observed_sentinel is not None:
             mismatches = {
-                key: {"expected": expected_value, "observed": observed_sentinel.get(key)}
+                key: {
+                    "expected": expected_value,
+                    "observed": observed_sentinel.get(key),
+                }
                 for key, expected_value in expected_identity.items()
                 if observed_sentinel.get(key) != expected_value
             }
@@ -1095,7 +1162,9 @@ class MatlabSharedSessionOwner:
 
         runtime_dir = Path(runtime_dir)
         if self.engine is not None:
-            record = self._base_acquire_record(consumer=consumer, runtime_dir=runtime_dir, entrypoint=entrypoint)
+            record = self._base_acquire_record(
+                consumer=consumer, runtime_dir=runtime_dir, entrypoint=entrypoint
+            )
             addpath_ms = self._apply_runtime_path(
                 self.engine,
                 runtime_dir,
@@ -1114,14 +1183,19 @@ class MatlabSharedSessionOwner:
                     "attached_existing": self.mode == "attached_existing",
                     "started_owned": self.mode == "started_owned",
                     "addpath_ms": addpath_ms,
-                    "engine_bootstrap_ms": round(addpath_ms + float(health.get("health_check_duration_ms", 0.0)), 3),
+                    "engine_bootstrap_ms": round(
+                        addpath_ms + float(health.get("health_check_duration_ms", 0.0)),
+                        3,
+                    ),
                     **health,
                 }
             )
             self.last_acquire_record = record
             return self.engine, dict(record)
 
-        record = self._base_acquire_record(consumer=consumer, runtime_dir=runtime_dir, entrypoint=entrypoint)
+        record = self._base_acquire_record(
+            consumer=consumer, runtime_dir=runtime_dir, entrypoint=entrypoint
+        )
         engine_module: Any = None
         factory_metrics: Mapping[str, Any] | None = None
         try:
@@ -1331,7 +1405,9 @@ class MATLABSessionCapsule:
             teardown_details["teardown_action"] = "borrowed_noop"
             latest_owner_record = self.session_owner.last_acquire_record
             if isinstance(latest_owner_record, Mapping):
-                _record_shared_session_on_lifecycle(self.session_lifecycle, latest_owner_record)
+                _record_shared_session_on_lifecycle(
+                    self.session_lifecycle, latest_owner_record
+                )
             self.engine = None
             self._last_engine_acquire = None
             self._validated_runtime_files = None
@@ -1366,7 +1442,10 @@ class MATLABSessionCapsule:
             return self.engine
 
         if self.session_owner is not None:
-            if self._validated_runtime_files is None and self.runtime_file_validator is not None:
+            if (
+                self._validated_runtime_files is None
+                and self.runtime_file_validator is not None
+            ):
                 self.validate_runtime_files(self.runtime_file_validator)
             engine, acquire_record = self.session_owner.ensure_engine(
                 consumer=self.consumer,
@@ -1379,10 +1458,13 @@ class MATLABSessionCapsule:
                 self.session_lifecycle,
                 acquire_record,
             )
-            engine_acquire_mode = str(acquire_record.get("engine_acquire_mode") or "owner_reuse")
+            engine_acquire_mode = str(
+                acquire_record.get("engine_acquire_mode") or "owner_reuse"
+            )
             self.engine = engine
             self._last_engine_acquire = {
-                "engine_reused_this_call": engine_acquire_mode in {"connect_existing", "owner_reuse"},
+                "engine_reused_this_call": engine_acquire_mode
+                in {"connect_existing", "owner_reuse"},
                 "session_bootstrap": session_bootstrap,
             }
             return self.engine
@@ -1411,10 +1493,8 @@ class MATLABSessionCapsule:
         try:
             engine.addpath(str(self.runtime_dir), nargout=0)
         except Exception as exc:  # pragma: no cover - exact engine exception type depends on MATLAB install
-            try:
+            with suppress(Exception):
                 engine.quit()
-            except Exception:
-                pass
             raise RuntimeError(
                 _format_exception_message(
                     f"{self.addpath_failure_prefix}: {self.runtime_dir}",
@@ -1439,7 +1519,9 @@ class MATLABSessionCapsule:
         """Return the MATLAB entrypoint function from the active engine."""
 
         engine = self.ensure_engine()
-        target_entrypoint = self.entrypoint if entrypoint_name is None else entrypoint_name
+        target_entrypoint = (
+            self.entrypoint if entrypoint_name is None else entrypoint_name
+        )
         try:
             return getattr(engine, target_entrypoint)
         except AttributeError as exc:
@@ -1543,8 +1625,12 @@ def snapshot_matlab_session_lifecycle(session: Mapping[str, Any]) -> dict[str, A
         "session_last_teardown_at": session.get("session_last_teardown_at"),
         "engine_bootstrap_count": session.get("engine_bootstrap_count", 0),
         "engine_reuse_count": session.get("engine_reuse_count", 0),
-        "runtime_file_validation_count": session.get("runtime_file_validation_count", 0),
-        "runtime_file_validation_reuse_count": session.get("runtime_file_validation_reuse_count", 0),
+        "runtime_file_validation_count": session.get(
+            "runtime_file_validation_count", 0
+        ),
+        "runtime_file_validation_reuse_count": session.get(
+            "runtime_file_validation_reuse_count", 0
+        ),
         "addpath_call_count": session.get("addpath_call_count", 0),
         "teardown_count": session.get("teardown_count", 0),
         "teardown_warning_count": session.get("teardown_warning_count", 0),
@@ -1573,9 +1659,15 @@ def record_matlab_session_bootstrap(
     measured_at = _iso_utc_now()
     bootstrap_details = {
         "measured_at": measured_at,
-        "configure_environment_ms": float((factory_metrics or {}).get("configure_environment_ms", 0.0) or 0.0),
-        "engine_module_import_ms": float((factory_metrics or {}).get("engine_module_import_ms", 0.0) or 0.0),
-        "factory_resolution_ms": float((factory_metrics or {}).get("factory_resolution_ms", 0.0) or 0.0),
+        "configure_environment_ms": float(
+            (factory_metrics or {}).get("configure_environment_ms", 0.0) or 0.0
+        ),
+        "engine_module_import_ms": float(
+            (factory_metrics or {}).get("engine_module_import_ms", 0.0) or 0.0
+        ),
+        "factory_resolution_ms": float(
+            (factory_metrics or {}).get("factory_resolution_ms", 0.0) or 0.0
+        ),
         "start_matlab_ms": float(start_matlab_ms),
         "addpath_ms": float(addpath_ms),
         "engine_bootstrap_ms": round(
@@ -1586,9 +1678,13 @@ def record_matlab_session_bootstrap(
             + float(addpath_ms),
             3,
         ),
-        "configured_environment": None if factory_metrics is None else dict(factory_metrics.get("configured_environment", {})),
+        "configured_environment": None
+        if factory_metrics is None
+        else dict(factory_metrics.get("configured_environment", {})),
     }
-    session["engine_bootstrap_count"] = int(session.get("engine_bootstrap_count", 0)) + 1
+    session["engine_bootstrap_count"] = (
+        int(session.get("engine_bootstrap_count", 0)) + 1
+    )
     session["addpath_call_count"] = int(session.get("addpath_call_count", 0)) + 1
     if session.get("session_started_at") is None:
         session["session_started_at"] = measured_at
@@ -1632,13 +1728,13 @@ def record_matlab_session_runtime_file_validation(
         "validation_scope": "stage_local_matlab_session",
     }
     if cache_reused:
-        session["runtime_file_validation_reuse_count"] = int(
-            session.get("runtime_file_validation_reuse_count", 0)
-        ) + 1
+        session["runtime_file_validation_reuse_count"] = (
+            int(session.get("runtime_file_validation_reuse_count", 0)) + 1
+        )
     else:
-        session["runtime_file_validation_count"] = int(
-            session.get("runtime_file_validation_count", 0)
-        ) + 1
+        session["runtime_file_validation_count"] = (
+            int(session.get("runtime_file_validation_count", 0)) + 1
+        )
         timing_totals = _session_timing_totals(session)
         timing_totals["runtime_file_validation_ms"] = round(
             timing_totals["runtime_file_validation_ms"] + float(validation_ms),
@@ -1665,10 +1761,14 @@ def record_matlab_session_teardown(
     }
     session["teardown_count"] = int(session.get("teardown_count", 0)) + 1
     if warning_message:
-        session["teardown_warning_count"] = int(session.get("teardown_warning_count", 0)) + 1
+        session["teardown_warning_count"] = (
+            int(session.get("teardown_warning_count", 0)) + 1
+        )
     session["session_last_teardown_at"] = measured_at
     timing_totals = _session_timing_totals(session)
-    timing_totals["teardown_ms"] = round(timing_totals["teardown_ms"] + float(teardown_ms), 3)
+    timing_totals["teardown_ms"] = round(
+        timing_totals["teardown_ms"] + float(teardown_ms), 3
+    )
     session["aggregate_timing_ms"] = timing_totals
     session["last_teardown"] = teardown_details
     return teardown_details
@@ -1698,7 +1798,7 @@ def create_matlab_boundary_trace(
         "session_lifecycle_after": None,
         "phase_timings_ms": {},
         "phase_details": {},
-        "seam_costs_ms": {key: 0.0 for key in MATLAB_BOUNDARY_SEAM_COST_KEYS},
+        "seam_costs_ms": dict.fromkeys(MATLAB_BOUNDARY_SEAM_COST_KEYS, 0.0),
         "_perf_started": time.perf_counter(),
     }
 
@@ -1719,7 +1819,9 @@ def record_matlab_boundary_phase(
         trace.setdefault("phase_details", {})[phase_name] = dict(details)
     if seam_cost_key is not None:
         seam_costs = trace.setdefault("seam_costs_ms", {})
-        seam_costs[seam_cost_key] = round(float(seam_costs.get(seam_cost_key, 0.0)) + normalized_duration, 3)
+        seam_costs[seam_cost_key] = round(
+            float(seam_costs.get(seam_cost_key, 0.0)) + normalized_duration, 3
+        )
 
 
 def finalize_matlab_boundary_trace(
@@ -1731,7 +1833,9 @@ def finalize_matlab_boundary_trace(
     """Finalize a boundary trace with total duration and session-after snapshot."""
 
     perf_started = trace.pop("_perf_started", None)
-    total_duration_ms = _elapsed_ms(perf_started) if isinstance(perf_started, (int, float)) else 0.0
+    total_duration_ms = (
+        _elapsed_ms(perf_started) if isinstance(perf_started, (int, float)) else 0.0
+    )
     trace["finished_at"] = _iso_utc_now()
     trace["total_duration_ms"] = total_duration_ms
     trace["engine_reused_this_call"] = bool(engine_reused_this_call)
@@ -1739,12 +1843,14 @@ def finalize_matlab_boundary_trace(
     return trace
 
 
-def summarize_matlab_boundary_traces(traces: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def summarize_matlab_boundary_traces(
+    traces: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
     """Aggregate per-call MATLAB boundary traces for one stage or FOV."""
 
     valid_traces = [trace for trace in traces if isinstance(trace, Mapping)]
-    aggregate_seam_costs = {key: 0.0 for key in MATLAB_BOUNDARY_SEAM_COST_KEYS}
-    max_seam_costs = {key: 0.0 for key in MATLAB_BOUNDARY_SEAM_COST_KEYS}
+    aggregate_seam_costs = dict.fromkeys(MATLAB_BOUNDARY_SEAM_COST_KEYS, 0.0)
+    max_seam_costs = dict.fromkeys(MATLAB_BOUNDARY_SEAM_COST_KEYS, 0.0)
     total_duration_ms = 0.0
     engine_reused_calls = 0
     stage_counts: dict[str, int] = {}
@@ -1764,7 +1870,9 @@ def summarize_matlab_boundary_traces(traces: Sequence[Mapping[str, Any]]) -> dic
             value = seam_costs.get(key)
             if not isinstance(value, (int, float)):
                 continue
-            aggregate_seam_costs[key] = round(aggregate_seam_costs[key] + float(value), 3)
+            aggregate_seam_costs[key] = round(
+                aggregate_seam_costs[key] + float(value), 3
+            )
             max_seam_costs[key] = round(max(max_seam_costs[key], float(value)), 3)
 
     call_count = len(valid_traces)
@@ -1796,15 +1904,17 @@ def _boundary_summary_extra_seam_costs(summary: Mapping[str, Any]) -> dict[str, 
     return extras
 
 
-def merge_matlab_boundary_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+def merge_matlab_boundary_summaries(
+    summaries: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
     """Merge boundary summaries from multiple stages while preserving seam costs."""
 
     valid_summaries = [summary for summary in summaries if isinstance(summary, Mapping)]
     if not valid_summaries:
         return None
 
-    aggregate_seam_costs = {key: 0.0 for key in MATLAB_BOUNDARY_SEAM_COST_KEYS}
-    max_seam_costs = {key: 0.0 for key in MATLAB_BOUNDARY_SEAM_COST_KEYS}
+    aggregate_seam_costs = _zeroed_metric_map(MATLAB_BOUNDARY_SEAM_COST_KEYS)
+    max_seam_costs = _zeroed_metric_map(MATLAB_BOUNDARY_SEAM_COST_KEYS)
     stage_counts: dict[str, int] = {}
     total_duration_ms = 0.0
     call_count = 0
@@ -1839,7 +1949,9 @@ def merge_matlab_boundary_summaries(summaries: Sequence[Mapping[str, Any]]) -> d
         "stage_counts": stage_counts,
         "aggregate_seam_costs_ms": aggregate_seam_costs,
         "average_seam_costs_ms": {
-            key: round((aggregate_seam_costs[key] / call_count), 3) if call_count else 0.0
+            key: round((aggregate_seam_costs[key] / call_count), 3)
+            if call_count
+            else 0.0
             for key in MATLAB_BOUNDARY_SEAM_COST_KEYS
         },
         "max_seam_costs_ms": max_seam_costs,

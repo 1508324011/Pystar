@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -10,7 +9,6 @@ from typing import Any, cast
 
 import numpy as np
 import tifffile
-
 
 MATLAB_RUNTIME_MANIFEST_NAME = "runtime_manifest.json"
 RuntimeManifest = Mapping[str, object]
@@ -27,16 +25,6 @@ def trusted_matlab_runtime_root() -> Path:
     """Return the trusted repo-local root for MATLAB runtime bundles."""
 
     return (repo_root() / "matlab_runtime").resolve()
-
-
-def sha256_file(path: Path) -> str:
-    """Hash a runtime file using the canonical ``sha256:<hex>`` format."""
-
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return f"sha256:{digest.hexdigest()}"
 
 
 def format_exception_message(prefix: str, exc: Exception) -> str:
@@ -82,7 +70,9 @@ def load_runtime_manifest_json(
 
     manifest_path = (runtime_dir / manifest_name).resolve()
     if not manifest_path.exists():
-        raise FileNotFoundError(f"{manifest_label} is missing: {manifest_path}. {missing_hint}")
+        raise FileNotFoundError(
+            f"{manifest_label} is missing: {manifest_path}. {missing_hint}"
+        )
 
     resolved_runtime_dir = runtime_dir.resolve()
     try:
@@ -110,7 +100,9 @@ def validate_runtime_manifest_file_buckets(
     required_files = runtime_manifest.get("required_files")
     optional_files = runtime_manifest.get("optional_files", [])
     if not isinstance(required_files, list) or not required_files:
-        raise ValueError(f"{manifest_label} must declare a non-empty required_files list")
+        raise ValueError(
+            f"{manifest_label} must declare a non-empty required_files list"
+        )
     if not isinstance(optional_files, list):
         raise ValueError(f"{manifest_label} optional_files must be a list")
     return cast(list[object], required_files), cast(list[object], optional_files)
@@ -130,7 +122,9 @@ def require_manifest_string(
         return None
     if not isinstance(value, str) or not value.strip():
         if allow_missing:
-            raise ValueError(f"{manifest_label} {key} must be a non-empty string when present")
+            raise ValueError(
+                f"{manifest_label} {key} must be a non-empty string when present"
+            )
         raise ValueError(f"{manifest_label} must declare a non-empty {key}")
     return value
 
@@ -149,13 +143,17 @@ def validate_runtime_manifest_file_entries(
     ):
         for item in bucket:
             if not isinstance(item, Mapping):
-                raise ValueError(f"{manifest_label} {bucket_name} entries must be JSON objects")
+                raise ValueError(
+                    f"{manifest_label} {bucket_name} entries must be JSON objects"
+                )
 
             entry = cast(Mapping[str, object], item)
             for key in ("name", "source_path", "role"):
                 value = entry.get(key)
                 if not isinstance(value, str) or not value.strip():
-                    raise ValueError(f"{manifest_label} entry in {bucket_name} is missing non-empty '{key}'")
+                    raise ValueError(
+                        f"{manifest_label} entry in {bucket_name} is missing non-empty '{key}'"
+                    )
 
             declared_name = cast(str, entry["name"])
             declared_path = Path(declared_name)
@@ -299,7 +297,9 @@ def validate_runtime_step_metadata(
             raise ValueError(f"{step_label} #{index} is missing a non-empty name")
         duration_ms = step.get("duration_ms")
         if not isinstance(duration_ms, (int, float)) or duration_ms < 0:
-            raise ValueError(f"{step_label} '{name}' must report a non-negative duration_ms")
+            raise ValueError(
+                f"{step_label} '{name}' must report a non-negative duration_ms"
+            )
 
 
 def resolve_staged_output_path(
@@ -350,16 +350,22 @@ def validate_expected_3d_staged_volume_shape(
         )
 
 
-def write_staged_3d_volume_tiff(volume_path: Path, volume: object, *, owner_label: str) -> None:
+def write_staged_3d_volume_tiff(
+    volume_path: Path, volume: object, *, owner_label: str
+) -> None:
     """Write a staged 3-D TIFF stack with the shared MATLAB-provider contract."""
 
     staged_volume = np.asarray(volume)
     if staged_volume.ndim != 3:
-        raise ValueError(f"{owner_label} expects a 3D staged volume, got ndim={staged_volume.ndim}")
+        raise ValueError(
+            f"{owner_label} expects a 3D staged volume, got ndim={staged_volume.ndim}"
+        )
 
     with tifffile.TiffWriter(volume_path) as writer:
         for plane_index in range(int(staged_volume.shape[0])):
-            _ = writer.write(staged_volume[plane_index], photometric="minisblack", metadata=None)
+            _ = writer.write(
+                staged_volume[plane_index], photometric="minisblack", metadata=None
+            )
 
 
 def collect_runtime_file_records(
@@ -373,7 +379,10 @@ def collect_runtime_file_records(
 
     records: list[RuntimeFileRecord] = []
     resolved_runtime_dir = runtime_dir.resolve()
-    for bucket_name, required_default in (("required_files", True), ("optional_files", False)):
+    for bucket_name, required_default in (
+        ("required_files", True),
+        ("optional_files", False),
+    ):
         bucket = runtime_manifest.get(bucket_name, [])
         if not isinstance(bucket, Sequence) or isinstance(bucket, (str, bytes)):
             continue
@@ -385,7 +394,11 @@ def collect_runtime_file_records(
             declared_name = entry.get("name")
             role = entry.get("role")
             source_path = entry.get("source_path")
-            if not isinstance(declared_name, str) or not isinstance(role, str) or not isinstance(source_path, str):
+            if (
+                not isinstance(declared_name, str)
+                or not isinstance(role, str)
+                or not isinstance(source_path, str)
+            ):
                 continue
 
             candidate = (resolved_runtime_dir / Path(declared_name)).resolve()
@@ -399,9 +412,13 @@ def collect_runtime_file_records(
             is_required = bool(entry.get("required", required_default))
             is_used = is_required
             if is_used and not candidate.exists():
-                raise FileNotFoundError(f"{missing_required_prefix}: {candidate}. {missing_required_suffix}")
+                raise FileNotFoundError(
+                    f"{missing_required_prefix}: {candidate}. {missing_required_suffix}"
+                )
             if candidate.exists() and not candidate.is_file():
-                raise ValueError(f"Runtime manifest {bucket_name} entry must resolve to a file: {candidate}")
+                raise ValueError(
+                    f"Runtime manifest {bucket_name} entry must resolve to a file: {candidate}"
+                )
 
             record: RuntimeFileRecord = {
                 "name": declared_name,
@@ -410,7 +427,5 @@ def collect_runtime_file_records(
                 "role": role,
                 "source_path": source_path,
             }
-            if candidate.exists():
-                record["sha256"] = sha256_file(candidate)
             records.append(record)
     return records

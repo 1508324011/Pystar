@@ -17,21 +17,21 @@ import multiprocessing as mp
 import os
 import time
 import traceback
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Sequence, cast
+from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
 
-from .matlab_registration import MATLABRegistrationBackend
-from .tiling import TileLayout, TileSpec, extract_tile
 from ._registration_worker_lifecycle import (
     WORKER_LIFECYCLE_MS_FIELDS,
     WORKER_LIFECYCLE_OPTIONAL_MS_FIELDS,
     WORKER_LIFECYCLE_REQUIRED_FIELDS,
 )
-
+from .matlab_registration import MATLABRegistrationBackend
+from .tiling import TileLayout, TileSpec, extract_tile
 
 FloatArray = NDArray[np.float32]
 
@@ -161,8 +161,14 @@ def _worker_backend_config_fingerprint(config: Any) -> tuple[str, ...]:
     """Return a conservative identity for one worker-local backend instance."""
 
     registration = _nested_attr(config, "pipeline", "registration")
-    demons = getattr(registration, "demons_3d", None) if registration is not None else None
-    parallel = getattr(registration, "matlab_local_parallel", None) if registration is not None else None
+    demons = (
+        getattr(registration, "demons_3d", None) if registration is not None else None
+    )
+    parallel = (
+        getattr(registration, "matlab_local_parallel", None)
+        if registration is not None
+        else None
+    )
     matlab_registration = _nested_attr(config, "providers", "matlab", "registration")
     local_entrypoints = getattr(matlab_registration, "local_entrypoints", None)
     local_demons_entrypoint = (
@@ -174,7 +180,6 @@ def _worker_backend_config_fingerprint(config: Any) -> tuple[str, ...]:
     return (
         type(config).__module__,
         type(config).__qualname__,
-        str(getattr(config, "config_sha256", None) or ""),
         str(getattr(config, "config_source_path", None) or ""),
         str(getattr(matlab_registration, "runtime_path", None) or ""),
         str(getattr(matlab_registration, "entrypoint", None) or ""),
@@ -221,7 +226,9 @@ def _worker_session_lifetime_ms() -> float:
     return _elapsed_ms_since(state.initialized_at)
 
 
-def _get_or_create_worker_backend(job: MatlabLocalTileJob) -> tuple[MATLABRegistrationBackend, float, bool, int]:
+def _get_or_create_worker_backend(
+    job: MatlabLocalTileJob,
+) -> tuple[MATLABRegistrationBackend, float, bool, int]:
     """Return this process's reusable MATLAB backend for a tile job."""
 
     global _worker_backend_state
@@ -278,7 +285,9 @@ def _boundary_phase_timings(boundary: Mapping[str, Any]) -> Mapping[str, Any]:
     return _mapping_value(boundary.get("phase_timings_ms"))
 
 
-def _boundary_engine_bootstrap_details(boundary: Mapping[str, Any]) -> Mapping[str, Any]:
+def _boundary_engine_bootstrap_details(
+    boundary: Mapping[str, Any],
+) -> Mapping[str, Any]:
     phase_details = _mapping_value(boundary.get("phase_details"))
     return _mapping_value(phase_details.get("engine_bootstrap"))
 
@@ -293,7 +302,9 @@ def _session_start_or_attach_ms(engine_bootstrap: Mapping[str, Any]) -> float:
     )
 
 
-def _matlab_addpath_or_bootstrap_ms(engine_bootstrap: Mapping[str, Any], seam_costs: Mapping[str, Any]) -> float:
+def _matlab_addpath_or_bootstrap_ms(
+    engine_bootstrap: Mapping[str, Any], seam_costs: Mapping[str, Any]
+) -> float:
     addpath_ms = _coerce_non_negative_ms(engine_bootstrap.get("addpath_ms"))
     if addpath_ms > 0.0:
         return addpath_ms
@@ -325,13 +336,23 @@ def _build_worker_lifecycle(
         "tile_index": int(tile_index),
         "status": str(status),
         "backend_construct_ms": _coerce_non_negative_ms(backend_construct_ms),
-        "matlab_session_start_or_attach_ms": _session_start_or_attach_ms(engine_bootstrap),
-        "runtime_validation_ms": _coerce_non_negative_ms(seam_costs.get("runtime_file_validation_ms")),
-        "matlab_addpath_or_bootstrap_ms": _matlab_addpath_or_bootstrap_ms(engine_bootstrap, seam_costs),
+        "matlab_session_start_or_attach_ms": _session_start_or_attach_ms(
+            engine_bootstrap
+        ),
+        "runtime_validation_ms": _coerce_non_negative_ms(
+            seam_costs.get("runtime_file_validation_ms")
+        ),
+        "matlab_addpath_or_bootstrap_ms": _matlab_addpath_or_bootstrap_ms(
+            engine_bootstrap, seam_costs
+        ),
         "input_staging_ms": _coerce_non_negative_ms(seam_costs.get("input_staging_ms")),
         "matlab_call_ms": _coerce_non_negative_ms(seam_costs.get("matlab_call_ms")),
-        "mat_output_load_ms": _coerce_non_negative_ms(phase_timings.get("mat_output_load")),
-        "result_validation_ms": _coerce_non_negative_ms(seam_costs.get("result_validation_ms")),
+        "mat_output_load_ms": _coerce_non_negative_ms(
+            phase_timings.get("mat_output_load")
+        ),
+        "result_validation_ms": _coerce_non_negative_ms(
+            seam_costs.get("result_validation_ms")
+        ),
         "backend_close_ms": _coerce_non_negative_ms(backend_close_ms),
         "total_tile_wall_ms": _coerce_non_negative_ms(total_tile_wall_ms),
     }
@@ -340,17 +361,23 @@ def _build_worker_lifecycle(
     if worker_backend_reuse_index is not None:
         lifecycle["worker_backend_reuse_index"] = int(worker_backend_reuse_index)
     if worker_initializer_ms is not None:
-        lifecycle["worker_initializer_ms"] = _coerce_non_negative_ms(worker_initializer_ms)
+        lifecycle["worker_initializer_ms"] = _coerce_non_negative_ms(
+            worker_initializer_ms
+        )
     if worker_teardown_ms is not None:
         lifecycle["worker_teardown_ms"] = _coerce_non_negative_ms(worker_teardown_ms)
     if worker_session_lifetime_ms is not None:
-        lifecycle["worker_session_lifetime_ms"] = _coerce_non_negative_ms(worker_session_lifetime_ms)
+        lifecycle["worker_session_lifetime_ms"] = _coerce_non_negative_ms(
+            worker_session_lifetime_ms
+        )
     if worker_tiles_completed is not None:
         lifecycle["worker_tiles_completed"] = int(worker_tiles_completed)
     return lifecycle
 
 
-def _validate_worker_lifecycle(lifecycle: Mapping[str, Any], *, tile_index: int) -> None:
+def _validate_worker_lifecycle(
+    lifecycle: Mapping[str, Any], *, tile_index: int
+) -> None:
     missing = [key for key in WORKER_LIFECYCLE_REQUIRED_FIELDS if key not in lifecycle]
     if missing:
         raise ValueError(
@@ -358,47 +385,79 @@ def _validate_worker_lifecycle(lifecycle: Mapping[str, Any], *, tile_index: int)
             + ", ".join(missing)
         )
     lifecycle_tile_index = lifecycle.get("tile_index")
-    if isinstance(lifecycle_tile_index, bool) or not isinstance(lifecycle_tile_index, int):
-        raise ValueError("MATLAB local tile worker lifecycle tile_index must be an integer")
+    if isinstance(lifecycle_tile_index, bool) or not isinstance(
+        lifecycle_tile_index, int
+    ):
+        raise ValueError(
+            "MATLAB local tile worker lifecycle tile_index must be an integer"
+        )
     if int(lifecycle_tile_index) != int(tile_index):
         raise ValueError(
             "MATLAB local tile worker lifecycle tile_index mismatch: "
             f"expected {tile_index}, got {lifecycle_tile_index}"
         )
     worker_process_pid = lifecycle.get("worker_process_pid")
-    if isinstance(worker_process_pid, bool) or not isinstance(worker_process_pid, int) or worker_process_pid <= 0:
-        raise ValueError("MATLAB local tile worker lifecycle worker_process_pid must be a positive integer")
+    if (
+        isinstance(worker_process_pid, bool)
+        or not isinstance(worker_process_pid, int)
+        or worker_process_pid <= 0
+    ):
+        raise ValueError(
+            "MATLAB local tile worker lifecycle worker_process_pid must be a positive integer"
+        )
     for key in WORKER_LIFECYCLE_MS_FIELDS:
         value = lifecycle.get(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"MATLAB local tile worker lifecycle {key} must be finite and non-negative")
+            raise ValueError(
+                f"MATLAB local tile worker lifecycle {key} must be finite and non-negative"
+            )
         number = float(value)
         if not math.isfinite(number) or number < 0:
-            raise ValueError(f"MATLAB local tile worker lifecycle {key} must be finite and non-negative")
-    if "worker_backend_reused" in lifecycle and not isinstance(lifecycle.get("worker_backend_reused"), bool):
-        raise ValueError("MATLAB local tile worker lifecycle worker_backend_reused must be a boolean")
+            raise ValueError(
+                f"MATLAB local tile worker lifecycle {key} must be finite and non-negative"
+            )
+    if "worker_backend_reused" in lifecycle and not isinstance(
+        lifecycle.get("worker_backend_reused"), bool
+    ):
+        raise ValueError(
+            "MATLAB local tile worker lifecycle worker_backend_reused must be a boolean"
+        )
     reuse_index = lifecycle.get("worker_backend_reuse_index")
     if reuse_index is not None and (
-        isinstance(reuse_index, bool) or not isinstance(reuse_index, int) or int(reuse_index) <= 0
+        isinstance(reuse_index, bool)
+        or not isinstance(reuse_index, int)
+        or int(reuse_index) <= 0
     ):
-        raise ValueError("MATLAB local tile worker lifecycle worker_backend_reuse_index must be a positive integer")
+        raise ValueError(
+            "MATLAB local tile worker lifecycle worker_backend_reuse_index must be a positive integer"
+        )
     tiles_completed = lifecycle.get("worker_tiles_completed")
     if tiles_completed is not None and (
-        isinstance(tiles_completed, bool) or not isinstance(tiles_completed, int) or int(tiles_completed) < 0
+        isinstance(tiles_completed, bool)
+        or not isinstance(tiles_completed, int)
+        or int(tiles_completed) < 0
     ):
-        raise ValueError("MATLAB local tile worker lifecycle worker_tiles_completed must be a non-negative integer")
+        raise ValueError(
+            "MATLAB local tile worker lifecycle worker_tiles_completed must be a non-negative integer"
+        )
     for key in WORKER_LIFECYCLE_OPTIONAL_MS_FIELDS:
         if key not in lifecycle:
             continue
         value = lifecycle.get(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"MATLAB local tile worker lifecycle {key} must be finite and non-negative")
+            raise ValueError(
+                f"MATLAB local tile worker lifecycle {key} must be finite and non-negative"
+            )
         number = float(value)
         if not math.isfinite(number) or number < 0:
-            raise ValueError(f"MATLAB local tile worker lifecycle {key} must be finite and non-negative")
+            raise ValueError(
+                f"MATLAB local tile worker lifecycle {key} must be finite and non-negative"
+            )
 
 
-def _summarize_worker_lifecycle(results: Sequence[MatlabLocalTileResult]) -> dict[str, Any]:
+def _summarize_worker_lifecycle(
+    results: Sequence[MatlabLocalTileResult],
+) -> dict[str, Any]:
     lifecycles: list[Mapping[str, Any]] = []
     for result in results:
         lifecycle = result.worker_lifecycle
@@ -411,12 +470,14 @@ def _summarize_worker_lifecycle(results: Sequence[MatlabLocalTileResult]) -> dic
             "worker_process_count": 0,
             "worker_process_ids": [],
             "worker_tile_counts": {},
-            "worker_overhead_totals_ms": {key: 0.0 for key in WORKER_LIFECYCLE_MS_FIELDS},
-            "worker_overhead_percentages": {key: 0.0 for key in WORKER_LIFECYCLE_MS_FIELDS},
+            "worker_overhead_totals_ms": dict.fromkeys(WORKER_LIFECYCLE_MS_FIELDS, 0.0),
+            "worker_overhead_percentages": dict.fromkeys(
+                WORKER_LIFECYCLE_MS_FIELDS, 0.0
+            ),
             "slowest_workers": [],
         }
 
-    totals = {key: 0.0 for key in WORKER_LIFECYCLE_MS_FIELDS}
+    totals = dict.fromkeys(WORKER_LIFECYCLE_MS_FIELDS, 0.0)
     by_pid: dict[int, dict[str, Any]] = {}
     first_use_tile_count = 0
     reused_tile_count = 0
@@ -442,14 +503,22 @@ def _summarize_worker_lifecycle(results: Sequence[MatlabLocalTileResult]) -> dic
             first_use_tile_count += 1
             worker["first_use_tile_count"] = int(worker["first_use_tile_count"]) + 1
         tile_wall = _coerce_non_negative_ms(lifecycle.get("total_tile_wall_ms"))
-        worker["total_tile_wall_ms"] = round(float(worker["total_tile_wall_ms"]) + tile_wall, 3)
-        worker["max_tile_wall_ms"] = round(max(float(worker["max_tile_wall_ms"]), tile_wall), 3)
+        worker["total_tile_wall_ms"] = round(
+            float(worker["total_tile_wall_ms"]) + tile_wall, 3
+        )
+        worker["max_tile_wall_ms"] = round(
+            max(float(worker["max_tile_wall_ms"]), tile_wall), 3
+        )
         for key in WORKER_LIFECYCLE_MS_FIELDS:
-            totals[key] = round(totals[key] + _coerce_non_negative_ms(lifecycle.get(key)), 3)
+            totals[key] = round(
+                totals[key] + _coerce_non_negative_ms(lifecycle.get(key)), 3
+            )
 
     total_tile_wall = totals["total_tile_wall_ms"]
     percentages = {
-        key: round((value / total_tile_wall * 100.0), 3) if total_tile_wall > 0.0 else 0.0
+        key: round((value / total_tile_wall * 100.0), 3)
+        if total_tile_wall > 0.0
+        else 0.0
         for key, value in totals.items()
     }
     slowest_workers = []
@@ -463,7 +532,9 @@ def _summarize_worker_lifecycle(results: Sequence[MatlabLocalTileResult]) -> dic
                 "first_use_tile_count": int(worker.get("first_use_tile_count", 0)),
                 "reused_tile_count": int(worker.get("reused_tile_count", 0)),
                 "total_tile_wall_ms": total_wall,
-                "mean_tile_wall_ms": round(total_wall / tile_count, 3) if tile_count else 0.0,
+                "mean_tile_wall_ms": round(total_wall / tile_count, 3)
+                if tile_count
+                else 0.0,
                 "max_tile_wall_ms": _coerce_non_negative_ms(worker["max_tile_wall_ms"]),
             }
         )
@@ -472,8 +543,12 @@ def _summarize_worker_lifecycle(results: Sequence[MatlabLocalTileResult]) -> dic
         "status": "present",
         "worker_process_count": len(by_pid),
         "worker_process_ids": sorted(by_pid),
-        "worker_tile_counts": {str(pid): int(row["tile_count"]) for pid, row in sorted(by_pid.items())},
-        "worker_overhead_totals_ms": {key: round(value, 3) for key, value in totals.items()},
+        "worker_tile_counts": {
+            str(pid): int(row["tile_count"]) for pid, row in sorted(by_pid.items())
+        },
+        "worker_overhead_totals_ms": {
+            key: round(value, 3) for key, value in totals.items()
+        },
         "worker_overhead_percentages": percentages,
         "worker_backend_reuse": {
             "first_use_tile_count": int(first_use_tile_count),
@@ -488,7 +563,10 @@ def _summarize_worker_lifecycle(results: Sequence[MatlabLocalTileResult]) -> dic
         },
         "slowest_workers": sorted(
             slowest_workers,
-            key=lambda item: (-float(item["total_tile_wall_ms"]), int(item["worker_process_pid"])),
+            key=lambda item: (
+                -float(item["total_tile_wall_ms"]),
+                int(item["worker_process_pid"]),
+            ),
         ),
     }
 
@@ -516,7 +594,9 @@ def build_matlab_local_tile_execution_plan(
     if int(worker_count) <= 0:
         raise ValueError("MATLAB local tile executor worker_count must be positive")
     if execution_mode not in {"serial", "process_parallel"}:
-        raise ValueError(f"Unsupported MATLAB local tile execution_mode={execution_mode!r}")
+        raise ValueError(
+            f"Unsupported MATLAB local tile execution_mode={execution_mode!r}"
+        )
 
     ref_shape = tuple(int(value) for value in np.asarray(ref_volume_zyx).shape)
     mov_shape = tuple(int(value) for value in np.asarray(mov_volume_zyx).shape)
@@ -536,8 +616,12 @@ def build_matlab_local_tile_execution_plan(
         jobs.append(
             MatlabLocalTileJob(
                 tile=tile,
-                ref_tile=np.asarray(extract_tile(ref_volume_zyx, tile), dtype=np.float32),
-                mov_tile=np.asarray(extract_tile(mov_volume_zyx, tile), dtype=np.float32),
+                ref_tile=np.asarray(
+                    extract_tile(ref_volume_zyx, tile), dtype=np.float32
+                ),
+                mov_tile=np.asarray(
+                    extract_tile(mov_volume_zyx, tile), dtype=np.float32
+                ),
                 fov_id=int(fov_id),
                 round_id=int(round_id),
                 reference_round=int(reference_round),
@@ -569,7 +653,9 @@ def _run_matlab_local_tile_job(job: MatlabLocalTileJob) -> MatlabLocalTileResult
     worker_initializer_ms = 0.0
 
     try:
-        backend, backend_construct_ms, backend_reused, backend_reuse_index = _get_or_create_worker_backend(job)
+        backend, backend_construct_ms, backend_reused, backend_reuse_index = (
+            _get_or_create_worker_backend(job)
+        )
         worker_initializer_ms = backend_construct_ms if not backend_reused else 0.0
         backend_call_started = time.perf_counter()
         local_result = backend.compute_local_flow(
@@ -582,7 +668,9 @@ def _run_matlab_local_tile_job(job: MatlabLocalTileJob) -> MatlabLocalTileResult
             compute_tile=job.tile.as_dict(),
         )
         backend_call_ms = _elapsed_ms_since(backend_call_started)
-        backend_metadata = cast(dict[str, Any], dict(local_result.get("backend_metadata", {})))
+        backend_metadata = cast(
+            dict[str, Any], dict(local_result.get("backend_metadata", {}))
+        )
 
         validation_started = time.perf_counter()
         flow_tile = np.asarray(local_result["flow_3d"], dtype=np.float32)
@@ -619,7 +707,9 @@ def _run_matlab_local_tile_job(job: MatlabLocalTileJob) -> MatlabLocalTileResult
             flow_validation_elapsed_wall_ms=flow_validation_ms,
             worker_lifecycle=worker_lifecycle,
         )
-    except Exception as exc:  # pragma: no cover - exact MATLAB failures depend on local install
+    except (
+        Exception
+    ) as exc:  # pragma: no cover - exact MATLAB failures depend on local install
         session_lifetime_ms = _worker_session_lifetime_ms()
         try:
             backend_close_ms = _close_worker_backend()
@@ -660,11 +750,15 @@ def _run_matlab_local_tile_job(job: MatlabLocalTileJob) -> MatlabLocalTileResult
         )
 
 
-def run_matlab_local_tile_process_parallel(plan: TileExecutionPlan) -> tuple[MatlabLocalTileResult, ...]:
+def run_matlab_local_tile_process_parallel(
+    plan: TileExecutionPlan,
+) -> tuple[MatlabLocalTileResult, ...]:
     """Execute tile jobs in worker processes and return raw completion order."""
 
     if plan.execution_mode != "process_parallel":
-        raise ValueError("process-parallel tile executor requires execution_mode='process_parallel'")
+        raise ValueError(
+            "process-parallel tile executor requires execution_mode='process_parallel'"
+        )
     if int(plan.worker_count) <= 0:
         raise ValueError("process-parallel tile executor worker_count must be positive")
     if not plan.jobs:
@@ -674,12 +768,17 @@ def run_matlab_local_tile_process_parallel(plan: TileExecutionPlan) -> tuple[Mat
     max_workers = min(int(plan.worker_count), len(plan.jobs))
     results: list[MatlabLocalTileResult] = []
     with ProcessPoolExecutor(max_workers=max_workers, mp_context=context) as executor:
-        future_to_tile = {executor.submit(_run_matlab_local_tile_job, job): job.tile_index for job in plan.jobs}
+        future_to_tile = {
+            executor.submit(_run_matlab_local_tile_job, job): job.tile_index
+            for job in plan.jobs
+        }
         for future in as_completed(future_to_tile):
             tile_index = int(future_to_tile[future])
             try:
                 results.append(future.result())
-            except Exception as exc:  # pragma: no cover - executor infrastructure failure path
+            except (
+                Exception
+            ) as exc:  # pragma: no cover - executor infrastructure failure path
                 raise RuntimeError(
                     "MATLAB local tile process_parallel infrastructure failure for "
                     f"tile {tile_index}; refusing serial/native fallback"
@@ -687,7 +786,9 @@ def run_matlab_local_tile_process_parallel(plan: TileExecutionPlan) -> tuple[Mat
     return tuple(results)
 
 
-def run_matlab_local_tile_serial(plan: TileExecutionPlan, backend: MATLABRegistrationBackend) -> tuple[MatlabLocalTileResult, ...]:
+def run_matlab_local_tile_serial(
+    plan: TileExecutionPlan, backend: MATLABRegistrationBackend
+) -> tuple[MatlabLocalTileResult, ...]:
     """Execute the same per-tile semantic unit serially with an existing backend."""
 
     results: list[MatlabLocalTileResult] = []
@@ -716,7 +817,9 @@ def run_matlab_local_tile_serial(plan: TileExecutionPlan, backend: MATLABRegistr
             MatlabLocalTileResult(
                 tile=job.tile,
                 flow_tile=flow_tile,
-                backend_metadata=cast(dict[str, Any], dict(local_result.get("backend_metadata", {}))),
+                backend_metadata=cast(
+                    dict[str, Any], dict(local_result.get("backend_metadata", {}))
+                ),
                 total_elapsed_wall_ms=_elapsed_ms_since(total_started),
                 extraction_elapsed_wall_ms=0.0,
                 backend_call_elapsed_wall_ms=backend_call_ms,
@@ -754,13 +857,19 @@ def compare_tile_result_sequence(
             "compute_tile": tile_payload,
             "runtime": {
                 "entrypoint": "pystar_register_local_demons_entry",
-                "manifest_sha256": "sha256:stage18b-executor-synthetic-runtime",
+                "runtime_manifest": {"runtime_name": "executor-synthetic-runtime"},
             },
-            "reference_volume_shape_zyx": [int(value) for value in result.tile.region_shape_zyx],
-            "moving_volume_shape_zyx": [int(value) for value in result.tile.region_shape_zyx],
+            "reference_volume_shape_zyx": [
+                int(value) for value in result.tile.region_shape_zyx
+            ],
+            "moving_volume_shape_zyx": [
+                int(value) for value in result.tile.region_shape_zyx
+            ],
         }
 
-    def as_equivalence_rows(results: Sequence[MatlabLocalTileResult]) -> list[dict[str, Any]]:
+    def as_equivalence_rows(
+        results: Sequence[MatlabLocalTileResult],
+    ) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for result in results:
             request = result.backend_metadata.get("request")
@@ -768,7 +877,9 @@ def compare_tile_result_sequence(
                 {
                     "tile": result.tile,
                     "flow_tile": result.flow_tile,
-                    "request": request if isinstance(request, Mapping) else minimal_request(result),
+                    "request": request
+                    if isinstance(request, Mapping)
+                    else minimal_request(result),
                 }
             )
         return rows
@@ -809,7 +920,9 @@ def normalize_matlab_local_tile_results(
             )
             continue
         if tile_index in by_index:
-            failures.append({"tile_index": tile_index, "error": "duplicate tile result"})
+            failures.append(
+                {"tile_index": tile_index, "error": "duplicate tile result"}
+            )
             continue
         by_index[tile_index] = result
         if result.tile.as_dict() != expected_tile.as_dict():
@@ -840,7 +953,9 @@ def normalize_matlab_local_tile_results(
                 )
             else:
                 try:
-                    _validate_worker_lifecycle(result.worker_lifecycle, tile_index=tile_index)
+                    _validate_worker_lifecycle(
+                        result.worker_lifecycle, tile_index=tile_index
+                    )
                 except ValueError as exc:
                     failures.append({"tile_index": tile_index, "error": str(exc)})
 
@@ -856,7 +971,13 @@ def normalize_matlab_local_tile_results(
         strict_equivalence_audit=bool(strict_equivalence_audit),
         tile_indices=expected_indices,
         failures=tuple(failures),
-        worker_lifecycle=_summarize_worker_lifecycle(tuple(by_index[tile_index] for tile_index in expected_indices if tile_index in by_index)),
+        worker_lifecycle=_summarize_worker_lifecycle(
+            tuple(
+                by_index[tile_index]
+                for tile_index in expected_indices
+                if tile_index in by_index
+            )
+        ),
     )
     if failures:
         raise RuntimeError(f"MATLAB local tile executor failed: {report.to_dict()}")
@@ -865,7 +986,9 @@ def normalize_matlab_local_tile_results(
     for result in ordered:
         expected_shape = (3, *result.tile.region_shape_zyx)
         if result.flow_tile is None:
-            raise RuntimeError(f"MATLAB local tile executor produced no flow for tile {result.tile_index}")
+            raise RuntimeError(
+                f"MATLAB local tile executor produced no flow for tile {result.tile_index}"
+            )
         if tuple(result.flow_tile.shape) != expected_shape:
             raise ValueError(
                 "MATLAB local tile executor result shape mismatch after ordering: "

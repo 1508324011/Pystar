@@ -8,13 +8,13 @@ from typing import cast
 import numpy as np
 import pytest
 
+from pystar.infrastructure import ExperimentConfig
 from pystar.matlab_engine_bootstrap import (
     create_matlab_boundary_trace,
     finalize_matlab_boundary_trace,
     record_matlab_boundary_phase,
     summarize_matlab_boundary_traces,
 )
-from pystar.infrastructure import ExperimentConfig
 from pystar.matlab_registration import (
     MATLABRegistrationBackend,
     load_matlab_registration_runtime_manifest,
@@ -62,11 +62,17 @@ def _manifest_payload(
 def _write_manifest(runtime_dir: Path, payload: dict[str, object]) -> Path:
     runtime_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = runtime_dir / "runtime_manifest.json"
-    _ = manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    _ = manifest_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
+    )
     return manifest_path
 
 
-def _registration_config(*, entrypoint: str = "run_registration", local_entrypoint: str = "run_local_registration") -> ExperimentConfig:
+def _registration_config(
+    *,
+    entrypoint: str = "run_registration",
+    local_entrypoint: str = "run_local_registration",
+) -> ExperimentConfig:
     return cast(
         ExperimentConfig,
         cast(
@@ -86,7 +92,9 @@ def _registration_config(*, entrypoint: str = "run_registration", local_entrypoi
     )
 
 
-def test_load_validated_runtime_manifest_accepts_minimal_valid_payload(tmp_path: Path) -> None:
+def test_load_validated_runtime_manifest_accepts_minimal_valid_payload(
+    tmp_path: Path,
+) -> None:
     runtime_dir = tmp_path / "runtime"
     payload = _manifest_payload()
     _ = _write_manifest(runtime_dir, payload)
@@ -102,13 +110,18 @@ def test_load_validated_runtime_manifest_accepts_minimal_valid_payload(tmp_path:
     assert manifest["package_name"] == "pystar_test_runtime"
 
 
-def test_load_validated_runtime_manifest_rejects_missing_required_files_bucket(tmp_path: Path) -> None:
+def test_load_validated_runtime_manifest_rejects_missing_required_files_bucket(
+    tmp_path: Path,
+) -> None:
     runtime_dir = tmp_path / "runtime"
     payload = _manifest_payload()
     del payload["required_files"]
     _ = _write_manifest(runtime_dir, payload)
 
-    with pytest.raises(ValueError, match=r"Synthetic MATLAB runtime manifest must declare a non-empty required_files list"):
+    with pytest.raises(
+        ValueError,
+        match=r"Synthetic MATLAB runtime manifest must declare a non-empty required_files list",
+    ):
         _ = load_validated_runtime_manifest(
             runtime_dir,
             manifest_label="Synthetic MATLAB runtime manifest",
@@ -117,11 +130,15 @@ def test_load_validated_runtime_manifest_rejects_missing_required_files_bucket(t
         )
 
 
-def test_load_validated_runtime_manifest_rejects_package_name_mismatch(tmp_path: Path) -> None:
+def test_load_validated_runtime_manifest_rejects_package_name_mismatch(
+    tmp_path: Path,
+) -> None:
     runtime_dir = tmp_path / "runtime"
     _ = _write_manifest(runtime_dir, _manifest_payload(package_name="wrong_package"))
 
-    with pytest.raises(ValueError, match=r"Synthetic MATLAB runtime manifest package_name mismatch"):
+    with pytest.raises(
+        ValueError, match=r"Synthetic MATLAB runtime manifest package_name mismatch"
+    ):
         _ = load_validated_runtime_manifest(
             runtime_dir,
             manifest_label="Synthetic MATLAB runtime manifest",
@@ -131,9 +148,14 @@ def test_load_validated_runtime_manifest_rejects_package_name_mismatch(tmp_path:
 
 
 def test_validate_configured_entrypoint_contract_rejects_entrypoint_mismatch() -> None:
-    manifest = _manifest_payload(entrypoint="manifest_entry", required_name="manifest_entry.m")
+    manifest = _manifest_payload(
+        entrypoint="manifest_entry", required_name="manifest_entry.m"
+    )
 
-    with pytest.raises(ValueError, match=r"providers\.matlab\.synthetic\.entrypoint must match the repo-local Synthetic MATLAB runtime manifest"):
+    with pytest.raises(
+        ValueError,
+        match=r"providers\.matlab\.synthetic\.entrypoint must match the repo-local Synthetic MATLAB runtime manifest",
+    ):
         validate_configured_entrypoint_contract(
             manifest,
             "configured_entry",
@@ -142,10 +164,15 @@ def test_validate_configured_entrypoint_contract_rejects_entrypoint_mismatch() -
         )
 
 
-def test_validate_configured_entrypoint_contract_rejects_undeclared_entrypoint_file() -> None:
+def test_validate_configured_entrypoint_contract_rejects_undeclared_entrypoint_file() -> (
+    None
+):
     manifest = _manifest_payload(entrypoint="run_stage", required_name="other_file.m")
 
-    with pytest.raises(ValueError, match=r"Synthetic MATLAB runtime manifest must declare the configured entrypoint file"):
+    with pytest.raises(
+        ValueError,
+        match=r"Synthetic MATLAB runtime manifest must declare the configured entrypoint file",
+    ):
         validate_configured_entrypoint_contract(
             manifest,
             "run_stage",
@@ -154,7 +181,9 @@ def test_validate_configured_entrypoint_contract_rejects_undeclared_entrypoint_f
         )
 
 
-def test_load_matlab_registration_runtime_manifest_rejects_missing_local_entrypoint_file(tmp_path: Path) -> None:
+def test_load_matlab_registration_runtime_manifest_rejects_missing_local_entrypoint_file(
+    tmp_path: Path,
+) -> None:
     runtime_dir = tmp_path / "registration_runtime"
     payload = _manifest_payload(
         entrypoint="run_registration",
@@ -201,12 +230,18 @@ def test_matlab_registration_backend_rejects_local_entrypoint_config_manifest_mi
         _ = MATLABRegistrationBackend(config)
 
 
-def test_collect_runtime_file_records_requires_missing_required_files(tmp_path: Path) -> None:
+def test_collect_runtime_file_records_requires_missing_required_files(
+    tmp_path: Path,
+) -> None:
     runtime_dir = tmp_path / "runtime"
-    manifest = _manifest_payload(required_name="required_entry.m", optional_name="optional_helper.m")
+    manifest = _manifest_payload(
+        required_name="required_entry.m", optional_name="optional_helper.m"
+    )
     _ = _write_manifest(runtime_dir, manifest)
 
-    with pytest.raises(FileNotFoundError, match=r"Required synthetic runtime file is missing"):
+    with pytest.raises(
+        FileNotFoundError, match=r"Required synthetic runtime file is missing"
+    ):
         _ = collect_runtime_file_records(
             manifest,
             runtime_dir,
@@ -215,11 +250,17 @@ def test_collect_runtime_file_records_requires_missing_required_files(tmp_path: 
         )
 
 
-def test_collect_runtime_file_records_keeps_optional_missing_files_unused(tmp_path: Path) -> None:
+def test_collect_runtime_file_records_keeps_optional_missing_files_unused(
+    tmp_path: Path,
+) -> None:
     runtime_dir = tmp_path / "runtime"
-    manifest = _manifest_payload(required_name="required_entry.m", optional_name="optional_helper.m")
+    manifest = _manifest_payload(
+        required_name="required_entry.m", optional_name="optional_helper.m"
+    )
     _ = _write_manifest(runtime_dir, manifest)
-    _ = (runtime_dir / "required_entry.m").write_text("function y = required_entry; y = 1; end\n", encoding="utf-8")
+    _ = (runtime_dir / "required_entry.m").write_text(
+        "function y = required_entry; y = 1; end\n", encoding="utf-8"
+    )
 
     records = collect_runtime_file_records(
         manifest,
@@ -229,11 +270,15 @@ def test_collect_runtime_file_records_keeps_optional_missing_files_unused(tmp_pa
     )
 
     assert len(records) == 2
-    required_record = next(record for record in records if record["name"] == "required_entry.m")
-    optional_record = next(record for record in records if record["name"] == "optional_helper.m")
+    required_record = next(
+        record for record in records if record["name"] == "required_entry.m"
+    )
+    optional_record = next(
+        record for record in records if record["name"] == "optional_helper.m"
+    )
     assert required_record["required"] is True
     assert required_record["used"] is True
-    assert str(required_record["sha256"]).startswith("sha256:")
+    assert "sha256" not in required_record
     assert optional_record["required"] is False
     assert optional_record["used"] is False
     assert "sha256" not in optional_record
@@ -245,7 +290,10 @@ def test_resolve_staged_output_path_rejects_escape_from_tmpdir(tmp_path: Path) -
     escaped_output = tmp_path / "escaped.csv"
     _ = escaped_output.write_text("synthetic\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match=r"Synthetic MATLAB output must stay inside the staged temporary directory"):
+    with pytest.raises(
+        ValueError,
+        match=r"Synthetic MATLAB output must stay inside the staged temporary directory",
+    ):
         _ = resolve_staged_output_path(
             "../escaped.csv",
             tmpdir_path=tmpdir_path,
@@ -256,7 +304,9 @@ def test_resolve_staged_output_path_rejects_escape_from_tmpdir(tmp_path: Path) -
 
 
 def test_validate_expected_3d_staged_volume_shape_rejects_shape_mismatch() -> None:
-    with pytest.raises(ValueError, match=r"Synthetic MATLAB metadata volume_shape_zyx mismatch"):
+    with pytest.raises(
+        ValueError, match=r"Synthetic MATLAB metadata volume_shape_zyx mismatch"
+    ):
         validate_expected_3d_staged_volume_shape(
             [4, 8, 8],
             expected_shape_zyx=(3, 8, 8),
@@ -265,7 +315,10 @@ def test_validate_expected_3d_staged_volume_shape_rejects_shape_mismatch() -> No
 
 
 def test_validate_runtime_step_metadata_rejects_negative_duration() -> None:
-    with pytest.raises(ValueError, match=r"Synthetic MATLAB step 'load_stack' must report a non-negative duration_ms"):
+    with pytest.raises(
+        ValueError,
+        match=r"Synthetic MATLAB step 'load_stack' must report a non-negative duration_ms",
+    ):
         validate_runtime_step_metadata(
             [{"name": "load_stack", "duration_ms": -1.0}],
             missing_steps_message="Synthetic MATLAB metadata must declare a non-empty steps list",
@@ -274,7 +327,9 @@ def test_validate_runtime_step_metadata_rejects_negative_duration() -> None:
 
 
 def test_write_staged_3d_volume_tiff_rejects_non_3d_volume(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"Synthetic MATLAB stage expects a 3D staged volume"):
+    with pytest.raises(
+        ValueError, match=r"Synthetic MATLAB stage expects a 3D staged volume"
+    ):
         write_staged_3d_volume_tiff(
             tmp_path / "volume.tif",
             np.zeros((2, 3), dtype=np.float32),

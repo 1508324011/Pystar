@@ -9,8 +9,6 @@ tile flows, stitched flows, transform artifacts, and registration diagnostics.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -26,10 +24,14 @@ from ._registration_performance import (
     REGISTRATION_PERFORMANCE_SCHEMA_VERSION,
     load_registration_performance_diagnostics,
 )
-from .runtime_artifacts import Flow3DSidecarDescriptor, ReleaseContract, SCOPE_MODES, TransformEntry
+from .runtime_artifacts import (
+    SCOPE_MODES,
+    Flow3DSidecarDescriptor,
+    ReleaseContract,
+    TransformEntry,
+)
 from .serialization import json_safe, write_backend_metadata
 from .tiling import TileSpec, stitch_tiles
-
 
 TILE_SPEC_EQUIVALENCE_FIELDS = (
     "tile_index",
@@ -116,11 +118,7 @@ _REQUEST_RUNTIME_ENTRYPOINT_KEYS = (
 )
 
 _REQUEST_RUNTIME_MANIFEST_KEYS = (
-    "manifest_sha256",
-    "runtime_manifest_sha256",
     "runtime_manifest",
-    "manifest_hash",
-    "runtime_manifest_hash",
     "runtime_manifest_identity",
     "runtime_files",
     "runtime_file_records",
@@ -157,32 +155,7 @@ def _jsonable(value: Any) -> Any:
     return json_safe(value)
 
 
-def _sha256_bytes(payload: bytes) -> str:
-    return f"sha256:{hashlib.sha256(payload).hexdigest()}"
-
-
 _ARRAY_COMPARISON_CHUNK_ELEMENTS = 1_048_576
-
-
-def _iter_array_chunks(arr: NDArray[Any]) -> np.nditer:
-    return np.nditer(
-        arr,
-        flags=["external_loop", "buffered", "zerosize_ok"],
-        op_flags=cast(Any, [["readonly", "contig"]]),
-        order="C",
-        buffersize=_ARRAY_COMPARISON_CHUNK_ELEMENTS,
-    )
-
-
-def hash_array_bytes(array: Any) -> str:
-    """Return a raw byte hash without materializing the full array as bytes."""
-
-    arr = np.asarray(array)
-    digest = hashlib.sha256()
-    for raw_chunk in _iter_array_chunks(arr):
-        chunk = cast(NDArray[Any], raw_chunk)
-        digest.update(cast(Any, chunk.view(np.uint8)))
-    return f"sha256:{digest.hexdigest()}"
 
 
 def _array_finite_counts(arr: NDArray[Any]) -> tuple[int, int, int]:
@@ -191,8 +164,14 @@ def _array_finite_counts(arr: NDArray[Any]) -> tuple[int, int, int]:
     finite_count = 0
     nan_count = 0
     inf_count = 0
-    for raw_chunk in _iter_array_chunks(arr):
-        chunk = cast(NDArray[Any], raw_chunk)
+    chunks = np.nditer(
+        arr,
+        flags=["external_loop", "buffered", "zerosize_ok"],
+        op_flags=[["readonly"]],
+        order="C",
+        buffersize=_ARRAY_COMPARISON_CHUNK_ELEMENTS,
+    )
+    for chunk in chunks:
         finite_count += int(np.count_nonzero(np.isfinite(chunk)))
         nan_count += int(np.count_nonzero(np.isnan(chunk)))
         inf_count += int(np.count_nonzero(np.isinf(chunk)))
@@ -206,7 +185,6 @@ class FlowArrayFingerprint:
     finite_count: int
     nan_count: int
     inf_count: int
-    sha256: str
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -215,12 +193,11 @@ class FlowArrayFingerprint:
             "finite_count": int(self.finite_count),
             "nan_count": int(self.nan_count),
             "inf_count": int(self.inf_count),
-            "sha256": self.sha256,
         }
 
 
 def fingerprint_flow_array(array: Any) -> FlowArrayFingerprint:
-    """Fingerprint one local-flow array without materializing a full-size copy."""
+    """Summarize one local-flow array without materializing a full-size copy."""
 
     arr = np.asarray(array)
     finite_count, nan_count, inf_count = _array_finite_counts(arr)
@@ -230,7 +207,6 @@ def fingerprint_flow_array(array: Any) -> FlowArrayFingerprint:
         finite_count=finite_count,
         nan_count=nan_count,
         inf_count=inf_count,
-        sha256=hash_array_bytes(arr),
     )
 
 
@@ -240,7 +216,7 @@ class FlowArrayDiff:
     shape_equal: bool
     dtype_equal: bool
     finite_mask_equal: bool
-    hash_equal: bool
+    bytes_equal: bool
     max_abs_diff: float | None
     baseline: FlowArrayFingerprint | None
     candidate: FlowArrayFingerprint | None
@@ -252,7 +228,7 @@ class FlowArrayDiff:
             "shape_equal": self.shape_equal,
             "dtype_equal": self.dtype_equal,
             "finite_mask_equal": self.finite_mask_equal,
-            "hash_equal": self.hash_equal,
+            "bytes_equal": self.bytes_equal,
             "max_abs_diff": self.max_abs_diff,
             "baseline": None if self.baseline is None else self.baseline.to_dict(),
             "candidate": None if self.candidate is None else self.candidate.to_dict(),
@@ -263,28 +239,43 @@ class FlowArrayDiff:
 def _bounded_flow_array_metrics(
     baseline: NDArray[Any],
     candidate: NDArray[Any],
-) -> tuple[bool, float]:
+    *,
+    compare_raw_bytes: bool,
+) -> tuple[bool, bool, float]:
     if baseline.size == 0:
-        return True, 0.0
+        return compare_raw_bytes, True, 0.0
 
+    bytes_equal = compare_raw_bytes
     finite_mask_equal = True
     max_abs_diff = 0.0
     observed_non_nan_difference = False
+    comparison_dtype = np.dtype(np.float64)
     chunks = np.nditer(
         (baseline, candidate),
         flags=["external_loop", "buffered", "zerosize_ok"],
-        op_flags=cast(Any, [["readonly", "contig"], ["readonly", "contig"]]),
+        op_flags=cast(
+            Any,
+            [["readonly", "contig"], ["readonly", "contig"]],
+        ),
         order="C",
         buffersize=_ARRAY_COMPARISON_CHUNK_ELEMENTS,
     )
     for baseline_chunk, candidate_chunk in chunks:
+        if bytes_equal and not np.array_equal(
+            baseline_chunk.view(np.uint8), candidate_chunk.view(np.uint8)
+        ):
+            bytes_equal = False
         if finite_mask_equal and not np.array_equal(
             np.isfinite(baseline_chunk), np.isfinite(candidate_chunk)
         ):
             finite_mask_equal = False
         with np.errstate(invalid="ignore", over="ignore"):
             difference = np.abs(
-                np.subtract(baseline_chunk, candidate_chunk, dtype=np.float64)
+                np.subtract(
+                    baseline_chunk,
+                    candidate_chunk,
+                    dtype=comparison_dtype,
+                )
             )
         non_nan = ~np.isnan(difference)
         if np.any(non_nan):
@@ -292,8 +283,8 @@ def _bounded_flow_array_metrics(
             max_abs_diff = max(max_abs_diff, float(np.max(difference[non_nan])))
 
     if not observed_non_nan_difference:
-        return finite_mask_equal, float("nan")
-    return finite_mask_equal, round(max_abs_diff, 12)
+        return bytes_equal, finite_mask_equal, float("nan")
+    return bytes_equal, finite_mask_equal, round(max_abs_diff, 12)
 
 
 def compare_flow_arrays(
@@ -317,7 +308,7 @@ def compare_flow_arrays(
             shape_equal=False,
             dtype_equal=False,
             finite_mask_equal=False,
-            hash_equal=False,
+            bytes_equal=False,
             max_abs_diff=None,
             baseline=None,
             candidate=None,
@@ -326,7 +317,7 @@ def compare_flow_arrays(
 
     shape_equal = baseline_fp.shape == candidate_fp.shape
     dtype_equal = baseline_fp.dtype == candidate_fp.dtype
-    hash_equal = baseline_fp.sha256 == candidate_fp.sha256
+    bytes_equal = False
     finite_mask_equal = False
     max_abs_diff: float | None = None
 
@@ -340,8 +331,10 @@ def compare_flow_arrays(
         )
 
     if shape_equal:
-        finite_mask_equal, max_abs_diff = _bounded_flow_array_metrics(
-            baseline_arr, candidate_arr
+        bytes_equal, finite_mask_equal, max_abs_diff = _bounded_flow_array_metrics(
+            baseline_arr,
+            candidate_arr,
+            compare_raw_bytes=dtype_equal,
         )
         if not finite_mask_equal:
             differences.append(f"{label} finite mask mismatch")
@@ -350,16 +343,14 @@ def compare_flow_arrays(
                 f"{label} max_abs_diff {max_abs_diff} exceeds allowed {max_abs_diff_allowed}"
             )
 
-    if not hash_equal:
-        differences.append(
-            f"{label} raw byte hash mismatch: {baseline_fp.sha256} != {candidate_fp.sha256}"
-        )
+    if not bytes_equal:
+        differences.append(f"{label} raw bytes differ")
 
     passed = (
         shape_equal
         and dtype_equal
         and finite_mask_equal
-        and hash_equal
+        and bytes_equal
         and max_abs_diff is not None
         and math.isfinite(max_abs_diff)
         and max_abs_diff <= max_abs_diff_allowed
@@ -369,7 +360,7 @@ def compare_flow_arrays(
         shape_equal=shape_equal,
         dtype_equal=dtype_equal,
         finite_mask_equal=finite_mask_equal,
-        hash_equal=hash_equal,
+        bytes_equal=bytes_equal,
         max_abs_diff=max_abs_diff,
         baseline=baseline_fp,
         candidate=candidate_fp,
@@ -399,14 +390,28 @@ def _tile_spec_from_any(tile: TileSpec | Mapping[str, Any]) -> TileSpec:
     payload = _tile_mapping(tile)
     return TileSpec(
         tile_index=int(payload["tile_index"]),
-        grid_position_yx=cast(tuple[int, int], _tuple_ints(payload["grid_position_yx"])),
+        grid_position_yx=cast(
+            tuple[int, int], _tuple_ints(payload["grid_position_yx"])
+        ),
         grid_shape_yx=cast(tuple[int, int], _tuple_ints(payload["grid_shape_yx"])),
-        region_origin_zyx=cast(tuple[int, int, int], _tuple_ints(payload["region_origin_zyx"])),
-        region_shape_zyx=cast(tuple[int, int, int], _tuple_ints(payload["region_shape_zyx"])),
-        write_origin_zyx=cast(tuple[int, int, int], _tuple_ints(payload["write_origin_zyx"])),
-        write_shape_zyx=cast(tuple[int, int, int], _tuple_ints(payload["write_shape_zyx"])),
-        write_offset_zyx=cast(tuple[int, int, int], _tuple_ints(payload["write_offset_zyx"])),
-        full_volume_shape_zyx=cast(tuple[int, int, int], _tuple_ints(payload["full_volume_shape_zyx"])),
+        region_origin_zyx=cast(
+            tuple[int, int, int], _tuple_ints(payload["region_origin_zyx"])
+        ),
+        region_shape_zyx=cast(
+            tuple[int, int, int], _tuple_ints(payload["region_shape_zyx"])
+        ),
+        write_origin_zyx=cast(
+            tuple[int, int, int], _tuple_ints(payload["write_origin_zyx"])
+        ),
+        write_shape_zyx=cast(
+            tuple[int, int, int], _tuple_ints(payload["write_shape_zyx"])
+        ),
+        write_offset_zyx=cast(
+            tuple[int, int, int], _tuple_ints(payload["write_offset_zyx"])
+        ),
+        full_volume_shape_zyx=cast(
+            tuple[int, int, int], _tuple_ints(payload["full_volume_shape_zyx"])
+        ),
     )
 
 
@@ -442,7 +447,9 @@ class TileSpecDiff:
         }
 
 
-def compare_tile_specs(baseline: TileSpec | Mapping[str, Any], candidate: TileSpec | Mapping[str, Any]) -> TileSpecDiff:
+def compare_tile_specs(
+    baseline: TileSpec | Mapping[str, Any], candidate: TileSpec | Mapping[str, Any]
+) -> TileSpecDiff:
     """Compare tile geometry exactly across the Stage18A layout contract."""
 
     try:
@@ -519,7 +526,9 @@ def _nested_request_get(payload: Mapping[str, Any], key_path: Sequence[str]) -> 
     return current
 
 
-def _first_request_value(payload: Mapping[str, Any], keys: Sequence[str | Sequence[str]]) -> Any:
+def _first_request_value(
+    payload: Mapping[str, Any], keys: Sequence[str | Sequence[str]]
+) -> Any:
     for key in keys:
         if isinstance(key, str):
             if key in payload:
@@ -531,7 +540,9 @@ def _first_request_value(payload: Mapping[str, Any], keys: Sequence[str | Sequen
     return None
 
 
-def _normalize_optional_int_tuple_for_request(value: Any, *, field_name: str) -> tuple[int, ...] | None:
+def _normalize_optional_int_tuple_for_request(
+    value: Any, *, field_name: str
+) -> tuple[int, ...] | None:
     if value is None:
         return None
     try:
@@ -540,7 +551,9 @@ def _normalize_optional_int_tuple_for_request(value: Any, *, field_name: str) ->
         raise ValueError(f"{field_name} must be an integer sequence: {exc}") from exc
 
 
-def _extract_compute_tile_metadata(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:
+def _extract_compute_tile_metadata(
+    payload: Mapping[str, Any],
+) -> Mapping[str, Any] | None:
     compute_tile = payload.get("compute_tile")
     if isinstance(compute_tile, Mapping):
         return compute_tile
@@ -559,7 +572,9 @@ def _collect_runtime_identity(payload: Mapping[str, Any]) -> dict[str, Any]:
     runtime = payload.get("runtime")
     runtime_mapping = runtime if isinstance(runtime, Mapping) else {}
     runtime_context = payload.get("runtime_context")
-    runtime_context_mapping = runtime_context if isinstance(runtime_context, Mapping) else {}
+    runtime_context_mapping = (
+        runtime_context if isinstance(runtime_context, Mapping) else {}
+    )
 
     search_payloads = (payload, runtime_mapping, runtime_context_mapping)
 
@@ -612,7 +627,9 @@ def _validate_one_local_demons_request(
         try:
             normalized_tile = _normalized_tile_identity(compute_tile)
         except Exception as exc:
-            differences.append(f"{label} request compute_tile metadata is invalid: {exc}")
+            differences.append(
+                f"{label} request compute_tile metadata is invalid: {exc}"
+            )
     else:
         differences.append(f"{label} request missing compute_tile metadata mapping")
 
@@ -620,7 +637,9 @@ def _validate_one_local_demons_request(
     if runtime_identity["entrypoint"] is None:
         differences.append(f"{label} request missing runtime entrypoint identity")
     if runtime_identity["manifest_identity"] is None:
-        differences.append(f"{label} request missing runtime manifest identity or file hashes")
+        differences.append(
+            f"{label} request missing runtime manifest identity or file records"
+        )
 
     reference_shape = None
     moving_shape = None
@@ -639,9 +658,13 @@ def _validate_one_local_demons_request(
     except ValueError as exc:
         differences.append(f"{label} request {exc}")
     if reference_shape is None:
-        differences.append(f"{label} request missing ref/moving volume shape: reference shape absent")
+        differences.append(
+            f"{label} request missing ref/moving volume shape: reference shape absent"
+        )
     if moving_shape is None:
-        differences.append(f"{label} request missing ref/moving volume shape: moving shape absent")
+        differences.append(
+            f"{label} request missing ref/moving volume shape: moving shape absent"
+        )
 
     stable = {
         "fov_id": payload.get("fov_id"),
@@ -653,8 +676,12 @@ def _validate_one_local_demons_request(
         "global_shift_already_applied": payload.get("global_shift_already_applied"),
         "compute_tile": normalized_tile,
         "runtime": runtime_identity,
-        "reference_volume_shape_zyx": None if reference_shape is None else [int(value) for value in reference_shape],
-        "moving_volume_shape_zyx": None if moving_shape is None else [int(value) for value in moving_shape],
+        "reference_volume_shape_zyx": None
+        if reference_shape is None
+        else [int(value) for value in reference_shape],
+        "moving_volume_shape_zyx": None
+        if moving_shape is None
+        else [int(value) for value in moving_shape],
     }
     return stable, differences
 
@@ -662,8 +689,6 @@ def _validate_one_local_demons_request(
 @dataclass(frozen=True)
 class RequestSemanticsDiff:
     passed: bool
-    baseline_hash: str | None
-    candidate_hash: str | None
     differences: tuple[str, ...]
     baseline: dict[str, Any] | None = None
     candidate: dict[str, Any] | None = None
@@ -671,17 +696,10 @@ class RequestSemanticsDiff:
     def to_dict(self) -> dict[str, Any]:
         return {
             "passed": self.passed,
-            "baseline_hash": self.baseline_hash,
-            "candidate_hash": self.candidate_hash,
             "differences": list(self.differences),
             "baseline": self.baseline,
             "candidate": self.candidate,
         }
-
-
-def _fingerprint_json_payload(payload: Mapping[str, Any]) -> str:
-    encoded = json.dumps(_jsonable(dict(payload)), sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return _sha256_bytes(encoded)
 
 
 def compare_local_demons_requests(
@@ -691,12 +709,10 @@ def compare_local_demons_requests(
     """Compare MATLAB local demons request semantics, ignoring volatile facts."""
 
     if baseline is None and candidate is None:
-        return RequestSemanticsDiff(passed=True, baseline_hash=None, candidate_hash=None, differences=())
+        return RequestSemanticsDiff(passed=True, differences=())
     if baseline is None or candidate is None:
         return RequestSemanticsDiff(
             passed=False,
-            baseline_hash=None,
-            candidate_hash=None,
             differences=("one tile request is missing while the other is present",),
         )
     baseline_normalized = normalize_local_demons_request(baseline)
@@ -707,26 +723,24 @@ def compare_local_demons_requests(
         baseline_normalized,
         label="baseline",
     )
-    candidate_stable, candidate_required_differences = _validate_one_local_demons_request(
-        candidate_normalized,
-        label="candidate",
+    candidate_stable, candidate_required_differences = (
+        _validate_one_local_demons_request(
+            candidate_normalized,
+            label="candidate",
+        )
     )
     differences.extend(baseline_required_differences)
     differences.extend(candidate_required_differences)
 
-    baseline_hash = _fingerprint_json_payload(baseline_stable)
-    candidate_hash = _fingerprint_json_payload(candidate_stable)
-    if baseline_hash != candidate_hash:
-        differences.append("stable local demons request semantics fingerprint mismatch")
     for key in baseline_stable:
         baseline_value = baseline_stable.get(key)
         candidate_value = candidate_stable.get(key)
         if baseline_value != candidate_value:
-            differences.append(f"request field {key!r} mismatch: {baseline_value!r} != {candidate_value!r}")
+            differences.append(
+                f"request field {key!r} mismatch: {baseline_value!r} != {candidate_value!r}"
+            )
     return RequestSemanticsDiff(
         passed=not differences,
-        baseline_hash=baseline_hash,
-        candidate_hash=candidate_hash,
         differences=tuple(differences),
         baseline=baseline_stable,
         candidate=candidate_stable,
@@ -746,18 +760,27 @@ def _coerce_tile_flow_result(value: Any) -> TileFlowResult:
     if isinstance(value, Mapping):
         tile = value.get("tile")
         if tile is None:
-            tile = {key: value[key] for key in TILE_SPEC_EQUIVALENCE_FIELDS if key in value}
+            tile = {
+                key: value[key] for key in TILE_SPEC_EQUIVALENCE_FIELDS if key in value
+            }
         flow_tile = value.get("flow_tile", value.get("flow_3d", value.get("flow")))
         if flow_tile is None:
-            raise ValueError("tile flow mapping must include flow_tile, flow_3d, or flow")
+            raise ValueError(
+                "tile flow mapping must include flow_tile, flow_3d, or flow"
+            )
         request = value.get("request")
         return TileFlowResult(
             tile=cast(TileSpec | Mapping[str, Any], tile),
             flow_tile=flow_tile,
-            request=cast(Mapping[str, Any] | None, request if isinstance(request, Mapping) else None),
+            request=cast(
+                Mapping[str, Any] | None,
+                request if isinstance(request, Mapping) else None,
+            ),
         )
     if isinstance(value, (list, tuple)) and len(value) >= 2:
-        request = value[2] if len(value) >= 3 and isinstance(value[2], Mapping) else None
+        request = (
+            value[2] if len(value) >= 3 and isinstance(value[2], Mapping) else None
+        )
         return TileFlowResult(
             tile=cast(TileSpec | Mapping[str, Any], value[0]),
             flow_tile=value[1],
@@ -777,8 +800,6 @@ class TileEquivalenceRecord:
     request_equal: bool | None
     flow_equal: bool
     max_abs_diff: float | None
-    baseline_hash: str | None
-    candidate_hash: str | None
     differences: tuple[str, ...]
     layout_diff: TileSpecDiff
     flow_diff: FlowArrayDiff
@@ -791,12 +812,12 @@ class TileEquivalenceRecord:
             "request_equal": self.request_equal,
             "flow_equal": self.flow_equal,
             "max_abs_diff": self.max_abs_diff,
-            "baseline_hash": self.baseline_hash,
-            "candidate_hash": self.candidate_hash,
             "differences": list(self.differences),
             "layout_diff": self.layout_diff.to_dict(),
             "flow_diff": self.flow_diff.to_dict(),
-            "request_diff": None if self.request_diff is None else self.request_diff.to_dict(),
+            "request_diff": None
+            if self.request_diff is None
+            else self.request_diff.to_dict(),
         }
 
 
@@ -807,8 +828,6 @@ class TiledFlowEquivalenceReport:
     tile_records: tuple[TileEquivalenceRecord, ...]
     stitched_equal: bool
     stitched_max_abs_diff: float | None
-    baseline_stitched_hash: str | None
-    candidate_stitched_hash: str | None
     candidate_order_normalized: bool
     differences: tuple[str, ...]
     stitched_diff: FlowArrayDiff | None = None
@@ -820,11 +839,11 @@ class TiledFlowEquivalenceReport:
             "tile_records": [record.to_dict() for record in self.tile_records],
             "stitched_equal": self.stitched_equal,
             "stitched_max_abs_diff": self.stitched_max_abs_diff,
-            "baseline_stitched_hash": self.baseline_stitched_hash,
-            "candidate_stitched_hash": self.candidate_stitched_hash,
             "candidate_order_normalized": self.candidate_order_normalized,
             "differences": list(self.differences),
-            "stitched_diff": None if self.stitched_diff is None else self.stitched_diff.to_dict(),
+            "stitched_diff": None
+            if self.stitched_diff is None
+            else self.stitched_diff.to_dict(),
         }
 
 
@@ -838,13 +857,20 @@ def _sort_tile_results(values: Sequence[Any]) -> tuple[list[TileFlowResult], boo
 
 def _infer_full_shape_zyx(results: Sequence[TileFlowResult]) -> tuple[int, int, int]:
     if not results:
-        raise ValueError("cannot infer full_shape_zyx from an empty tile result sequence")
+        raise ValueError(
+            "cannot infer full_shape_zyx from an empty tile result sequence"
+        )
     tile = _tile_spec_from_any(results[0].tile)
     return tile.full_volume_shape_zyx
 
 
-def _stitch_result_flows(results: Sequence[TileFlowResult], *, full_shape_zyx: Sequence[int]) -> NDArray[Any]:
-    tile_outputs = [(_tile_spec_from_any(result.tile), np.asarray(result.flow_tile)) for result in results]
+def _stitch_result_flows(
+    results: Sequence[TileFlowResult], *, full_shape_zyx: Sequence[int]
+) -> NDArray[Any]:
+    tile_outputs = [
+        (_tile_spec_from_any(result.tile), np.asarray(result.flow_tile))
+        for result in results
+    ]
     return cast(NDArray[Any], stitch_tiles(tile_outputs, full_shape_zyx=full_shape_zyx))
 
 
@@ -868,15 +894,15 @@ def compare_tiled_flow_outputs(
             tile_records=(),
             stitched_equal=False,
             stitched_max_abs_diff=None,
-            baseline_stitched_hash=None,
-            candidate_stitched_hash=None,
             candidate_order_normalized=False,
             differences=(f"tile result normalization failed: {exc}",),
         )
     if baseline_order_normalized:
         differences.append("baseline tile results were not in tile_index order")
     if len(baseline_results) != len(candidate_results):
-        differences.append(f"tile count mismatch: {len(baseline_results)} != {len(candidate_results)}")
+        differences.append(
+            f"tile count mismatch: {len(baseline_results)} != {len(candidate_results)}"
+        )
 
     record_count = min(len(baseline_results), len(candidate_results))
     tile_records: list[TileEquivalenceRecord] = []
@@ -893,7 +919,9 @@ def compare_tiled_flow_outputs(
         request_diff: RequestSemanticsDiff | None = None
         request_equal: bool | None = None
         if baseline_result.request is not None or candidate_result.request is not None:
-            request_diff = compare_local_demons_requests(baseline_result.request, candidate_result.request)
+            request_diff = compare_local_demons_requests(
+                baseline_result.request, candidate_result.request
+            )
             request_equal = request_diff.passed
         tile_differences = [
             *layout_diff.differences,
@@ -902,13 +930,13 @@ def compare_tiled_flow_outputs(
         ]
         tile_records.append(
             TileEquivalenceRecord(
-                tile_index=layout_diff.tile_index if layout_diff.tile_index is not None else index,
+                tile_index=layout_diff.tile_index
+                if layout_diff.tile_index is not None
+                else index,
                 layout_equal=layout_diff.passed,
                 request_equal=request_equal,
                 flow_equal=flow_diff.passed,
                 max_abs_diff=flow_diff.max_abs_diff,
-                baseline_hash=None if flow_diff.baseline is None else flow_diff.baseline.sha256,
-                candidate_hash=None if flow_diff.candidate is None else flow_diff.candidate.sha256,
                 differences=tuple(tile_differences),
                 layout_diff=layout_diff,
                 flow_diff=flow_diff,
@@ -925,14 +953,16 @@ def compare_tiled_flow_outputs(
             full_shape_zyx = None
 
     stitched_diff: FlowArrayDiff | None = None
-    baseline_stitched_hash: str | None = None
-    candidate_stitched_hash: str | None = None
     stitched_equal = False
     stitched_max_abs_diff: float | None = None
     if full_shape_zyx is not None and len(baseline_results) == len(candidate_results):
         try:
-            baseline_stitched = _stitch_result_flows(baseline_results, full_shape_zyx=full_shape_zyx)
-            candidate_stitched = _stitch_result_flows(candidate_results, full_shape_zyx=full_shape_zyx)
+            baseline_stitched = _stitch_result_flows(
+                baseline_results, full_shape_zyx=full_shape_zyx
+            )
+            candidate_stitched = _stitch_result_flows(
+                candidate_results, full_shape_zyx=full_shape_zyx
+            )
             stitched_diff = compare_flow_arrays(
                 baseline_stitched,
                 candidate_stitched,
@@ -941,8 +971,6 @@ def compare_tiled_flow_outputs(
             )
             stitched_equal = stitched_diff.passed
             stitched_max_abs_diff = stitched_diff.max_abs_diff
-            baseline_stitched_hash = None if stitched_diff.baseline is None else stitched_diff.baseline.sha256
-            candidate_stitched_hash = None if stitched_diff.candidate is None else stitched_diff.candidate.sha256
             differences.extend(stitched_diff.differences)
         except Exception as exc:
             differences.append(f"stitched flow_3d comparison failed: {exc}")
@@ -950,7 +978,12 @@ def compare_tiled_flow_outputs(
     passed = (
         not differences
         and len(baseline_results) == len(candidate_results)
-        and all(record.layout_equal and record.flow_equal and record.request_equal is not False for record in tile_records)
+        and all(
+            record.layout_equal
+            and record.flow_equal
+            and record.request_equal is not False
+            for record in tile_records
+        )
         and stitched_equal
     )
     return TiledFlowEquivalenceReport(
@@ -959,8 +992,6 @@ def compare_tiled_flow_outputs(
         tile_records=tuple(tile_records),
         stitched_equal=stitched_equal,
         stitched_max_abs_diff=stitched_max_abs_diff,
-        baseline_stitched_hash=baseline_stitched_hash,
-        candidate_stitched_hash=candidate_stitched_hash,
         candidate_order_normalized=candidate_order_normalized,
         differences=tuple(differences),
         stitched_diff=stitched_diff,
@@ -983,7 +1014,9 @@ class DiagnosticsEquivalenceReport:
         }
 
 
-def _require_stage17_diagnostics_summary(payload: Mapping[str, Any], *, label: str) -> list[str]:
+def _require_stage17_diagnostics_summary(
+    payload: Mapping[str, Any], *, label: str
+) -> list[str]:
     differences: list[str] = []
     if payload.get("schema_name") != REGISTRATION_PERFORMANCE_SCHEMA_NAME:
         differences.append(
@@ -996,9 +1029,13 @@ def _require_stage17_diagnostics_summary(payload: Mapping[str, Any], *, label: s
     summary = payload.get("summary")
     if not isinstance(summary, Mapping):
         return [*differences, f"{label} diagnostics summary must be a mapping"]
-    missing = [field for field in STAGE17_DIAGNOSTICS_SUMMARY_FIELDS if field not in summary]
+    missing = [
+        field for field in STAGE17_DIAGNOSTICS_SUMMARY_FIELDS if field not in summary
+    ]
     if missing:
-        differences.append(f"{label} diagnostics summary missing Stage17 fields: {missing}")
+        differences.append(
+            f"{label} diagnostics summary missing Stage17 fields: {missing}"
+        )
     slowest_rounds = summary.get("slowest_rounds")
     slowest_tiles = summary.get("slowest_tiles")
     if not isinstance(slowest_rounds, list):
@@ -1013,7 +1050,11 @@ def _require_stage17_diagnostics_summary(payload: Mapping[str, Any], *, label: s
                 f"{label} diagnostics slowest_rounds[{index}] missing matlab_internal_total_duration_ms"
             )
     for index, row in enumerate(slowest_tiles):
-        if isinstance(row, Mapping) and summary.get("matlab_internal_call_count", 0) and "matlab_internal_total_duration_ms" not in row:
+        if (
+            isinstance(row, Mapping)
+            and summary.get("matlab_internal_call_count", 0)
+            and "matlab_internal_total_duration_ms" not in row
+        ):
             # Non-tiled local runs have no slowest tile rows.  When a slowest tile
             # row exists in an internal-timing run, keep the context explicit.
             differences.append(
@@ -1049,9 +1090,13 @@ def compare_registration_diagnostics_schema(
         candidate_payload = None
 
     if baseline_payload is not None:
-        differences.extend(_require_stage17_diagnostics_summary(baseline_payload, label="baseline"))
+        differences.extend(
+            _require_stage17_diagnostics_summary(baseline_payload, label="baseline")
+        )
     if candidate_payload is not None:
-        differences.extend(_require_stage17_diagnostics_summary(candidate_payload, label="candidate"))
+        differences.extend(
+            _require_stage17_diagnostics_summary(candidate_payload, label="candidate")
+        )
 
     return DiagnosticsEquivalenceReport(
         passed=not differences,
@@ -1067,11 +1112,15 @@ def _load_manifest_payload(base_dir: Path, fov_id: int) -> dict[Any, Any]:
         raise FileNotFoundError(f"Transform manifest not found: {manifest_path}")
     payload = np.load(manifest_path, allow_pickle=True).item()
     if not isinstance(payload, dict):
-        raise ValueError(f"Transform manifest is malformed: expected dict payload, got {type(payload)}")
+        raise ValueError(
+            f"Transform manifest is malformed: expected dict payload, got {type(payload)}"
+        )
     return cast(dict[Any, Any], payload)
 
 
-def _round_entry(manifest_payload: Mapping[Any, Any], round_id: int) -> Mapping[str, Any]:
+def _round_entry(
+    manifest_payload: Mapping[Any, Any], round_id: int
+) -> Mapping[str, Any]:
     for key in (round_id, str(round_id)):
         value = manifest_payload.get(key)
         if isinstance(value, Mapping):
@@ -1088,7 +1137,11 @@ def _strip_volatile_payload(value: Any, *, path: tuple[str, ...] = ()) -> Any:
             child_path = (*path, key_str)
             if child_path == ("_semantics", "recorded_at"):
                 continue
-            if key_lower in _VOLATILE_PAYLOAD_KEYS or key_lower.endswith("_ms") or "timing" in key_lower:
+            if (
+                key_lower in _VOLATILE_PAYLOAD_KEYS
+                or key_lower.endswith("_ms")
+                or "timing" in key_lower
+            ):
                 continue
             normalized[key_str] = _strip_volatile_payload(item, path=child_path)
         return normalized
@@ -1105,7 +1158,9 @@ def _strip_volatile_payload(value: Any, *, path: tuple[str, ...] = ()) -> Any:
     return value
 
 
-def _normalize_round_entry_for_equivalence(round_payload: Mapping[str, Any]) -> dict[str, Any]:
+def _normalize_round_entry_for_equivalence(
+    round_payload: Mapping[str, Any],
+) -> dict[str, Any]:
     normalized = {
         str(key): value
         for key, value in round_payload.items()
@@ -1127,7 +1182,9 @@ def _validate_round_entry_contract(
     differences: list[str] = []
     for field_name in ("_scope", "_semantics", "flow_3d"):
         if field_name not in round_payload:
-            differences.append(f"{label} round entry missing required field {field_name!r}")
+            differences.append(
+                f"{label} round entry missing required field {field_name!r}"
+            )
     try:
         TransformEntry.from_legacy(
             int(round_id),
@@ -1139,7 +1196,9 @@ def _validate_round_entry_contract(
     return differences
 
 
-def _validate_release_contract_payload(payload: Any, *, label: str) -> tuple[dict[str, Any] | None, list[str]]:
+def _validate_release_contract_payload(
+    payload: Any, *, label: str
+) -> tuple[dict[str, Any] | None, list[str]]:
     try:
         contract = ReleaseContract.from_legacy(
             payload,
@@ -1170,8 +1229,12 @@ class ArtifactEquivalenceReport:
             "diagnostics_schema_compatible": self.diagnostics_schema_compatible,
             "timing_fields_ignored": self.timing_fields_ignored,
             "differences": list(self.differences),
-            "sidecar_flow_diff": None if self.sidecar_flow_diff is None else self.sidecar_flow_diff.to_dict(),
-            "diagnostics_report": None if self.diagnostics_report is None else self.diagnostics_report.to_dict(),
+            "sidecar_flow_diff": None
+            if self.sidecar_flow_diff is None
+            else self.sidecar_flow_diff.to_dict(),
+            "diagnostics_report": None
+            if self.diagnostics_report is None
+            else self.diagnostics_report.to_dict(),
         }
 
 
@@ -1203,9 +1266,14 @@ def compare_transform_artifacts(
         descriptor_differences: list[str] = []
         baseline_descriptor_contract: dict[str, Any] | None = None
         candidate_descriptor_contract: dict[str, Any] | None = None
-        for label, descriptor in (("baseline", baseline_descriptor), ("candidate", candidate_descriptor)):
+        for label, descriptor in (
+            ("baseline", baseline_descriptor),
+            ("candidate", candidate_descriptor),
+        ):
             if not isinstance(descriptor, Mapping):
-                descriptor_differences.append(f"{label} round flow_3d is not a sidecar descriptor mapping")
+                descriptor_differences.append(
+                    f"{label} round flow_3d is not a sidecar descriptor mapping"
+                )
                 continue
             try:
                 validated_descriptor = Flow3DSidecarDescriptor.from_legacy(
@@ -1213,7 +1281,9 @@ def compare_transform_artifacts(
                     field_name=f"{label} round flow_3d",
                 ).to_legacy()
             except Exception as exc:
-                descriptor_differences.append(f"{label} sidecar descriptor contract invalid: {exc}")
+                descriptor_differences.append(
+                    f"{label} sidecar descriptor contract invalid: {exc}"
+                )
                 continue
             if label == "baseline":
                 baseline_descriptor_contract = validated_descriptor
@@ -1223,41 +1293,68 @@ def compare_transform_artifacts(
                 descriptor_differences.append(
                     f"{label} sidecar path mismatch: {descriptor.get('path')!r} != {expected_sidecar_name!r}"
                 )
-        if baseline_descriptor_contract is not None and candidate_descriptor_contract is not None:
+        if (
+            baseline_descriptor_contract is not None
+            and candidate_descriptor_contract is not None
+        ):
             for field_name in ("storage", "path", "shape", "dtype"):
-                if baseline_descriptor_contract.get(field_name) != candidate_descriptor_contract.get(field_name):
+                if baseline_descriptor_contract.get(
+                    field_name
+                ) != candidate_descriptor_contract.get(field_name):
                     descriptor_differences.append(
                         f"sidecar descriptor field {field_name!r} mismatch: "
                         f"{baseline_descriptor_contract.get(field_name)!r} != "
                         f"{candidate_descriptor_contract.get(field_name)!r}"
                     )
-        baseline_sidecar = get_transform_manifest_path(Path(baseline_dir), int(fov_id)).parent / expected_sidecar_name
-        candidate_sidecar = get_transform_manifest_path(Path(candidate_dir), int(fov_id)).parent / expected_sidecar_name
+        baseline_sidecar = (
+            get_transform_manifest_path(Path(baseline_dir), int(fov_id)).parent
+            / expected_sidecar_name
+        )
+        candidate_sidecar = (
+            get_transform_manifest_path(Path(candidate_dir), int(fov_id)).parent
+            / expected_sidecar_name
+        )
         if not baseline_sidecar.exists():
-            descriptor_differences.append(f"baseline sidecar missing: {baseline_sidecar}")
+            descriptor_differences.append(
+                f"baseline sidecar missing: {baseline_sidecar}"
+            )
         if not candidate_sidecar.exists():
-            descriptor_differences.append(f"candidate sidecar missing: {candidate_sidecar}")
+            descriptor_differences.append(
+                f"candidate sidecar missing: {candidate_sidecar}"
+            )
         if baseline_sidecar.exists() and candidate_sidecar.exists():
+            baseline_flow = np.load(baseline_sidecar, allow_pickle=False, mmap_mode="r")
+            candidate_flow = np.load(
+                candidate_sidecar, allow_pickle=False, mmap_mode="r"
+            )
             sidecar_flow_diff = compare_flow_arrays(
-                np.load(baseline_sidecar, allow_pickle=False, mmap_mode="r"),
-                np.load(candidate_sidecar, allow_pickle=False, mmap_mode="r"),
+                baseline_flow,
+                candidate_flow,
                 label="flow_3d sidecar",
             )
             descriptor_differences.extend(sidecar_flow_diff.differences)
         sidecar_contract_equal = not descriptor_differences
         differences.extend(descriptor_differences)
 
-        baseline_round_semantics = _normalize_round_entry_for_equivalence(baseline_round)
-        candidate_round_semantics = _normalize_round_entry_for_equivalence(candidate_round)
+        baseline_round_semantics = _normalize_round_entry_for_equivalence(
+            baseline_round
+        )
+        candidate_round_semantics = _normalize_round_entry_for_equivalence(
+            candidate_round
+        )
         baseline_contract = _normalize_contract(baseline_manifest.get("_contract"))
         candidate_contract = _normalize_contract(candidate_manifest.get("_contract"))
         baseline_provenance = baseline_manifest.get("_provenance")
         candidate_provenance = candidate_manifest.get("_provenance")
         baseline_provenance_contract = _normalize_contract(
-            baseline_provenance.get("release_contract") if isinstance(baseline_provenance, Mapping) else None
+            baseline_provenance.get("release_contract")
+            if isinstance(baseline_provenance, Mapping)
+            else None
         )
         candidate_provenance_contract = _normalize_contract(
-            candidate_provenance.get("release_contract") if isinstance(candidate_provenance, Mapping) else None
+            candidate_provenance.get("release_contract")
+            if isinstance(candidate_provenance, Mapping)
+            else None
         )
         manifest_differences: list[str] = []
         manifest_differences.extend(
@@ -1276,35 +1373,54 @@ def compare_transform_artifacts(
         )
         if baseline_round_semantics != candidate_round_semantics:
             manifest_differences.append("round entry semantic payload drifted")
-        baseline_contract_validated, baseline_contract_differences = _validate_release_contract_payload(
-            baseline_contract,
-            label="baseline top-level _contract",
+        baseline_contract_validated, baseline_contract_differences = (
+            _validate_release_contract_payload(
+                baseline_contract,
+                label="baseline top-level _contract",
+            )
         )
-        candidate_contract_validated, candidate_contract_differences = _validate_release_contract_payload(
-            candidate_contract,
-            label="candidate top-level _contract",
+        candidate_contract_validated, candidate_contract_differences = (
+            _validate_release_contract_payload(
+                candidate_contract,
+                label="candidate top-level _contract",
+            )
         )
         manifest_differences.extend(baseline_contract_differences)
         manifest_differences.extend(candidate_contract_differences)
         if baseline_contract_validated != candidate_contract_validated:
             manifest_differences.append("top-level _contract payload drifted")
-        baseline_provenance_contract_validated, baseline_provenance_contract_differences = _validate_release_contract_payload(
+        (
+            baseline_provenance_contract_validated,
+            baseline_provenance_contract_differences,
+        ) = _validate_release_contract_payload(
             baseline_provenance_contract,
             label="baseline _provenance.release_contract",
         )
-        candidate_provenance_contract_validated, candidate_provenance_contract_differences = _validate_release_contract_payload(
+        (
+            candidate_provenance_contract_validated,
+            candidate_provenance_contract_differences,
+        ) = _validate_release_contract_payload(
             candidate_provenance_contract,
             label="candidate _provenance.release_contract",
         )
         manifest_differences.extend(baseline_provenance_contract_differences)
         manifest_differences.extend(candidate_provenance_contract_differences)
-        if baseline_provenance_contract_validated != candidate_provenance_contract_validated:
+        if (
+            baseline_provenance_contract_validated
+            != candidate_provenance_contract_validated
+        ):
             manifest_differences.append("_provenance.release_contract payload drifted")
         if baseline_contract_validated != baseline_provenance_contract_validated:
-            manifest_differences.append("baseline _contract and _provenance.release_contract drifted")
+            manifest_differences.append(
+                "baseline _contract and _provenance.release_contract drifted"
+            )
         if candidate_contract_validated != candidate_provenance_contract_validated:
-            manifest_differences.append("candidate _contract and _provenance.release_contract drifted")
-        if ("_provenance" in baseline_manifest) != ("_provenance" in candidate_manifest):
+            manifest_differences.append(
+                "candidate _contract and _provenance.release_contract drifted"
+            )
+        if ("_provenance" in baseline_manifest) != (
+            "_provenance" in candidate_manifest
+        ):
             manifest_differences.append("_provenance presence drifted")
         if ("_contract" in baseline_manifest) != ("_contract" in candidate_manifest):
             manifest_differences.append("_contract presence drifted")
@@ -1318,7 +1434,9 @@ def compare_transform_artifacts(
     if baseline_diagnostics_path is not None or candidate_diagnostics_path is not None:
         if baseline_diagnostics_path is None or candidate_diagnostics_path is None:
             diagnostics_schema_compatible = False
-            differences.append("one diagnostics path is missing while the other is present")
+            differences.append(
+                "one diagnostics path is missing while the other is present"
+            )
         else:
             diagnostics_report = compare_registration_diagnostics_schema(
                 baseline_diagnostics_path,
@@ -1328,7 +1446,12 @@ def compare_transform_artifacts(
             diagnostics_schema_compatible = diagnostics_report.passed
             differences.extend(diagnostics_report.differences)
 
-    passed = sidecar_contract_equal and manifest_semantics_equal and diagnostics_schema_compatible and not differences
+    passed = (
+        sidecar_contract_equal
+        and manifest_semantics_equal
+        and diagnostics_schema_compatible
+        and not differences
+    )
     return ArtifactEquivalenceReport(
         passed=passed,
         sidecar_contract_equal=sidecar_contract_equal,
@@ -1352,9 +1475,13 @@ class RegistrationEquivalenceReport:
     def to_dict(self) -> dict[str, Any]:
         return {
             "passed": self.passed,
-            "tiled_flow": None if self.tiled_flow is None else self.tiled_flow.to_dict(),
+            "tiled_flow": None
+            if self.tiled_flow is None
+            else self.tiled_flow.to_dict(),
             "artifacts": None if self.artifacts is None else self.artifacts.to_dict(),
-            "diagnostics": None if self.diagnostics is None else self.diagnostics.to_dict(),
+            "diagnostics": None
+            if self.diagnostics is None
+            else self.diagnostics.to_dict(),
             "differences": list(self.differences),
         }
 
@@ -1368,10 +1495,16 @@ def build_registration_equivalence_report(
     """Combine structured Stage18A comparison reports."""
 
     differences: list[str] = []
-    reports = [report for report in (tiled_flow, artifacts, diagnostics) if report is not None]
+    reports = [
+        report for report in (tiled_flow, artifacts, diagnostics) if report is not None
+    ]
     for report in reports:
         differences.extend(cast(Any, report).differences)
-    passed = bool(reports) and all(bool(cast(Any, report).passed) for report in reports) and not differences
+    passed = (
+        bool(reports)
+        and all(bool(cast(Any, report).passed) for report in reports)
+        and not differences
+    )
     return RegistrationEquivalenceReport(
         passed=passed,
         tiled_flow=tiled_flow,

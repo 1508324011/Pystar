@@ -1,37 +1,24 @@
 # pystar/registration.py
 
-import hashlib
 import os
 import sys
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-import numpy as np
-import xarray as xr
-import SimpleITK as sitk
-from datetime import datetime, timezone
-from typing import Tuple, Optional, Dict, Any, cast
-from pathlib import Path
-from numpy.typing import NDArray
-from scipy.ndimage import shift as scipy_shift
-from scipy.ndimage import map_coordinates
-from skimage.registration import phase_cross_correlation, optical_flow_tvl1
-from skimage.transform import resize
-from skimage.filters import gaussian
 import warnings
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, cast
 
-from .infrastructure import ExperimentConfig
-from .io import ImageLoader
-from .io import get_fov_output_structure
-from .io import (
-    PROVENANCE_VERSION,
-    build_execution_envelope,
-    build_release_contract,
-    save_transform_manifest,
-    persist_flow_3d_sidecar,
-    load_transform_manifest,
-)
-from .matlab_engine_bootstrap import MatlabSharedSessionOwner
-from .matlab_registration import MATLABGlobalRegistrationBackend
+import numpy as np
+import SimpleITK as sitk
+from numpy.typing import NDArray
+from scipy.ndimage import map_coordinates
+from scipy.ndimage import shift as scipy_shift
+from skimage.filters import gaussian
+from skimage.registration import optical_flow_tvl1, phase_cross_correlation
+from skimage.transform import resize
+
 from ._registration_performance import (
     RegistrationPerformanceRecorder,
     array_diagnostics_descriptor,
@@ -49,6 +36,19 @@ from ._registration_tile_executor import (
     normalize_matlab_local_tile_results,
     run_matlab_local_tile_process_parallel,
 )
+from .infrastructure import ExperimentConfig
+from .io import (
+    PROVENANCE_VERSION,
+    ImageLoader,
+    build_execution_envelope,
+    build_release_contract,
+    get_fov_output_structure,
+    load_transform_manifest,
+    persist_flow_3d_sidecar,
+    save_transform_manifest,
+)
+from .matlab_engine_bootstrap import MatlabSharedSessionOwner
+from .matlab_registration import MATLABGlobalRegistrationBackend
 from .tiling import (
     TileLayout,
     TileSpec,
@@ -60,7 +60,6 @@ from .tiling import (
     stitch_tiles,
 )
 from .visualization import save_registration_qc
-
 
 FloatArray = NDArray[np.float32]
 BoolArray = NDArray[np.bool_]
@@ -79,29 +78,29 @@ class _LocalRegistrationContext:
     shift_2d: FloatArray
     global_shift_3d: FloatArray
     corr_after_global: float
-    scope_descriptor: Dict[str, Any]
-    backend_metadata: Optional[Dict[str, Any]]
+    scope_descriptor: dict[str, Any]
+    backend_metadata: dict[str, Any] | None
     reject_if_worse: bool
     mask: BoolArray
     local_provider: str
     local_method: str
-    local_handler_name: Optional[str]
+    local_handler_name: str | None
 
 
 @dataclass(slots=True)
 class _LocalRegistrationOutcome:
-    flow_2d: Optional[FloatArray]
-    flow_3d: Optional[FloatArray]
+    flow_2d: FloatArray | None
+    flow_3d: FloatArray | None
     final_corr: float
     final_img_qc: FloatArray
-    backend_metadata: Optional[Dict[str, Any]]
+    backend_metadata: dict[str, Any] | None
 
 
 @dataclass(slots=True)
 class _NativeDemonsProfile:
     enabled: bool
-    phase_timings_ms: Dict[str, float]
-    memory_telemetry: list[Dict[str, Any]]
+    phase_timings_ms: dict[str, float]
+    memory_telemetry: list[dict[str, Any]]
 
     def record_phase(
         self,
@@ -123,7 +122,7 @@ class _NativeDemonsProfile:
             )
         )
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "schema_name": "pystar_pre_peak_native_provider_profile",
             "schema_version": 1,
@@ -151,7 +150,7 @@ class _NativeDemonsProfile:
 @dataclass(frozen=True, slots=True)
 class _BoundedWarpMIPResult:
     mip: FloatArray
-    diagnostics: Dict[str, Any]
+    diagnostics: dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,17 +161,17 @@ class _RoundRegistrationStrategy:
     enable_local: bool
     local_skip_if_global_corr_below: float
     global_handler_name: str
-    local_handler_name: Optional[str]
-    local_default_mode: Optional[str]
+    local_handler_name: str | None
+    local_default_mode: str | None
 
 
-_GLOBAL_REGISTRATION_HANDLER_NAMES: Dict[str, str] = {
+_GLOBAL_REGISTRATION_HANDLER_NAMES: dict[str, str] = {
     "native": "_run_global_registration_native",
     "matlab": "_run_global_registration_matlab",
 }
 
 
-_LOCAL_REGISTRATION_HANDLER_NAMES: Dict[Tuple[str, str], str] = {
+_LOCAL_REGISTRATION_HANDLER_NAMES: dict[tuple[str, str], str] = {
     ("native", "demons_3d"): "_run_local_native_demons_3d",
     ("native", "optical_flow"): "_run_local_native_optical_flow",
     ("native", "bspline"): "_run_local_native_bspline",
@@ -180,7 +179,7 @@ _LOCAL_REGISTRATION_HANDLER_NAMES: Dict[Tuple[str, str], str] = {
 }
 
 
-_LOCAL_PROVIDER_DEFAULT_MODES: Dict[str, str] = {
+_LOCAL_PROVIDER_DEFAULT_MODES: dict[str, str] = {
     "native": "native_local_registration",
     "matlab": "experimental_local_kernel_swap",
 }
@@ -251,7 +250,7 @@ def _ensure_supported_matlab_local_method(local_method: str) -> None:
 # ==============================================================================
 
 
-def compute_overlap_roi(shape: Tuple[int, int], shift_2d: FloatArray) -> BoolArray:
+def compute_overlap_roi(shape: tuple[int, int], shift_2d: FloatArray) -> BoolArray:
     """
     [Helper] 计算全局移动后的有效重叠区域掩码。
     shift_2d = [dy, dx]
@@ -288,7 +287,7 @@ def compute_global_shift_3d(
     mov_3d_clean: FloatArray,
     downsample_factor: int = 1,
     max_shift: int = 200,
-) -> Tuple[FloatArray, float]:
+) -> tuple[FloatArray, float]:
     """
     [Core] 计算 3D 全局刚性位移。
 
@@ -358,7 +357,8 @@ def compute_global_shift_3d(
     if np.linalg.norm(real_shift) > max_shift:
         warnings.warn(
             f"Global shift {real_shift} exceeds max_shift={max_shift}. "
-            f"Registration may be unreliable!"
+            f"Registration may be unreliable!",
+            stacklevel=2,
         )
 
     return real_shift.astype(np.float32), float(correlation)
@@ -393,7 +393,7 @@ def apply_rigid_shift_3d(img_3d: FloatArray, shift_3d: FloatArray) -> FloatArray
 
 def create_quality_mask(
     img_2d: FloatArray,
-    valid_roi_mask: Optional[BoolArray] = None,
+    valid_roi_mask: BoolArray | None = None,
     edge_margin: int = 50,
     threshold: float = 1e-5,
 ) -> BoolArray:
@@ -420,8 +420,8 @@ def create_quality_mask(
 
 
 def compute_optical_flow_masked(
-    ref_2d: FloatArray, mov_2d: FloatArray, mask: Optional[BoolArray], config_obj: Any
-) -> Optional[FloatArray]:
+    ref_2d: FloatArray, mov_2d: FloatArray, mask: BoolArray | None, config_obj: Any
+) -> FloatArray | None:
     """
     [Core] 计算带掩码的 2D 光流。
     使用降采样策略强制算法只关注宏观形变，忽略稀疏斑点的微小错位。
@@ -516,13 +516,13 @@ def compute_optical_flow_masked(
         return flow_large
 
     except Exception as e:
-        warnings.warn(f"Optical flow crashed: {e}")
+        warnings.warn(f"Optical flow crashed: {e}", stacklevel=2)
         return None
 
 
 def register_local_bspline(
-    ref_2d: FloatArray, mov_2d: FloatArray, mask: Optional[BoolArray], config_obj: Any
-) -> Optional[FloatArray]:
+    ref_2d: FloatArray, mov_2d: FloatArray, mask: BoolArray | None, config_obj: Any
+) -> FloatArray | None:
     """
     [Core] 使用 SimpleITK B-Spline 进行局部非刚性配准。
 
@@ -620,7 +620,7 @@ def register_local_bspline(
         return flow
 
     except Exception as e:
-        warnings.warn(f"SimpleITK B-Spline failed: {e}")
+        warnings.warn(f"SimpleITK B-Spline failed: {e}", stacklevel=2)
         return None
 
 
@@ -629,8 +629,8 @@ def register_local_demons_3d(
     mov_3d: FloatArray,
     config_obj: Any,
     *,
-    profile_sink: Optional[list[Dict[str, Any]]] = None,
-) -> Optional[FloatArray]:
+    profile_sink: list[dict[str, Any]] | None = None,
+) -> FloatArray | None:
     """
     3D Demons 非刚性配准
 
@@ -704,7 +704,6 @@ def register_local_demons_3d(
                 iterations=int(getattr(config_obj, "num_iter", 50)),
                 smoothing_sigma=float(getattr(config_obj, "smoothing_sigma", 1.0)),
             )
-
         # 6. 转换为 numpy 格式
         # SimpleITK 返回的是 (Z, Y, X, 3) 的向量场；PyStar 保存为 (3, Z, Y, X) [dz, dy, dx]
         materialize_started = diagnostics_timer_start()
@@ -739,11 +738,11 @@ def register_local_demons_3d(
         return flow_3d
 
     except Exception as e:
-        warnings.warn(f"Demons 3D registration failed: {e}")
+        warnings.warn(f"Demons 3D registration failed: {e}", stacklevel=2)
         return None
 
 
-def _validate_native_demons_pyramid_levels(config_obj: Any) -> Optional[int]:
+def _validate_native_demons_pyramid_levels(config_obj: Any) -> int | None:
     """Validate native SimpleITK demons pyramid semantics.
 
     PyStar's native 3D demons implementation calls ``DemonsRegistrationFilter``
@@ -806,7 +805,7 @@ def _pre_peak_native_provider_profile_enabled(config_obj: Any) -> bool:
 
 def _native_demons_array_details(
     ref_3d: FloatArray, mov_3d: FloatArray
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     return {
         "reference_volume": array_diagnostics_descriptor(
             ref_3d, role="native_demons_reference_input"
@@ -817,7 +816,7 @@ def _native_demons_array_details(
     }
 
 
-def _new_native_demons_profile(config_obj: Any) -> Optional[_NativeDemonsProfile]:
+def _new_native_demons_profile(config_obj: Any) -> _NativeDemonsProfile | None:
     if not _pre_peak_native_provider_profile_enabled(config_obj):
         return None
     return _NativeDemonsProfile(enabled=True, phase_timings_ms={}, memory_telemetry=[])
@@ -861,7 +860,7 @@ def apply_warp_field_2d(img_2d: FloatArray, flow: FloatArray) -> FloatArray:
 
 
 def composite_transform_2d(
-    img_2d: FloatArray, shift_2d: FloatArray, flow: Optional[FloatArray]
+    img_2d: FloatArray, shift_2d: FloatArray, flow: FloatArray | None
 ) -> FloatArray:
     """
     [Helper] 一键应用 2D 位移场。
@@ -1025,7 +1024,7 @@ def _compute_warped_mip_3d_bounded(
 
     if output_mip is None:
         raise ValueError("final QC bounded warp MIP did not process any z slabs")
-    diagnostics: Dict[str, Any] = {
+    diagnostics: dict[str, Any] = {
         "helper_mode": "bounded_z_slab_mip",
         "z_slab_depth": slab_depth,
         "slab_count": int(slab_count),
@@ -1092,7 +1091,7 @@ def _iso_utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _get_available_memory_bytes() -> Optional[int]:
+def _get_available_memory_bytes() -> int | None:
     try:
         page_size = int(os.sysconf("SC_PAGE_SIZE"))
         available_pages = int(os.sysconf("SC_AVPHYS_PAGES"))
@@ -1101,23 +1100,9 @@ def _get_available_memory_bytes() -> Optional[int]:
     return page_size * available_pages
 
 
-def _compute_environment_hash(
-    config_hash: str,
-    execution_envelope: Dict[str, str],
-    software_versions: Dict[str, str],
-) -> str:
-    payload = {
-        "config_hash": config_hash,
-        "execution_envelope": execution_envelope,
-        "software_versions": software_versions,
-    }
-    digest = hashlib.sha256(repr(payload).encode("utf-8")).hexdigest()
-    return f"sha256:{digest}"
-
-
 def _resolve_demons_tiling_layout(
-    volume_shape_zyx: Tuple[int, int, int], config_obj: Any
-) -> Optional[TileLayout]:
+    volume_shape_zyx: tuple[int, int, int], config_obj: Any
+) -> TileLayout | None:
     if not bool(config_obj.use_tiling):
         return None
 
@@ -1157,8 +1142,8 @@ def _resolve_demons_tiling_layout(
 
 
 def _build_tiling_summary(
-    layout: TileLayout, tile_summaries: list[Dict[str, Any]]
-) -> Dict[str, Any]:
+    layout: TileLayout, tile_summaries: list[dict[str, Any]]
+) -> dict[str, Any]:
     return {
         "enabled": True,
         "grid_shape_yx": [int(layout.grid_shape_yx[0]), int(layout.grid_shape_yx[1])],
@@ -1175,16 +1160,16 @@ def _run_tiled_native_demons_registration(
     config_obj: Any,
     layout: TileLayout,
     *,
-    round_id: Optional[int] = None,
-    diagnostics: Optional[RegistrationPerformanceRecorder] = None,
-) -> Tuple[Optional[FloatArray], Dict[str, Any]]:
+    round_id: int | None = None,
+    diagnostics: RegistrationPerformanceRecorder | None = None,
+) -> tuple[FloatArray | None, dict[str, Any]]:
     print(
         "     [Tiling] Native demons_3d on "
         f"{layout.tile_count} tiles ({layout.grid_shape_yx[0]}x{layout.grid_shape_yx[1]}, source={layout.grid_source})"
     )
 
     tile_outputs: list[tuple[TileSpec, FloatArray]] = []
-    tile_summaries: list[Dict[str, Any]] = []
+    tile_summaries: list[dict[str, Any]] = []
     for tile in layout.tiles:
         tile_total_started = diagnostics_timer_start()
         tile_label = f"tile {tile.tile_index}/{layout.tile_count}"
@@ -1272,11 +1257,11 @@ def _run_tiled_matlab_demons_registration(
     fov_id: int,
     round_id: int,
     reference_round: int,
-    scope_descriptor: Dict[str, Any],
+    scope_descriptor: dict[str, Any],
     layout: TileLayout,
-    diagnostics: Optional[RegistrationPerformanceRecorder] = None,
-    executor: Optional[ExecutorCallable] = None,
-) -> Tuple[FloatArray, Dict[str, Any]]:
+    diagnostics: RegistrationPerformanceRecorder | None = None,
+    executor: ExecutorCallable | None = None,
+) -> tuple[FloatArray, dict[str, Any]]:
     parallel_config = config.pipeline.registration.matlab_local_parallel
     parallel_enabled = bool(parallel_config.enabled)
     worker_count = int(parallel_config.workers) if parallel_enabled else 1
@@ -1296,7 +1281,7 @@ def _run_tiled_matlab_demons_registration(
 
     if not parallel_enabled:
         tile_outputs: list[tuple[TileSpec, FloatArray]] = []
-        tile_summaries: list[Dict[str, Any]] = []
+        tile_summaries: list[dict[str, Any]] = []
         for tile in layout.tiles:
             tile_total_started = diagnostics_timer_start()
             tile_label = f"tile {tile.tile_index}/{layout.tile_count}"
@@ -1329,10 +1314,10 @@ def _run_tiled_matlab_demons_registration(
 
             tile_outputs.append((tile, flow_tile))
             tile_backend_metadata = cast(
-                Dict[str, Any], local_result.get("backend_metadata", {})
+                dict[str, Any], local_result.get("backend_metadata", {})
             )
             tile_normalized = cast(
-                Dict[str, Any], tile_backend_metadata.get("normalized_result", {})
+                dict[str, Any], tile_backend_metadata.get("normalized_result", {})
             )
             tile_summaries.append(
                 {
@@ -1434,7 +1419,7 @@ def _run_tiled_matlab_demons_registration(
         strict_equivalence_audit=strict_equivalence_audit,
     )
     tile_outputs: list[tuple[TileSpec, FloatArray]] = []
-    tile_summaries: list[Dict[str, Any]] = []
+    tile_summaries: list[dict[str, Any]] = []
     for result in ordered_results:
         if result.flow_tile is None:
             raise RuntimeError(
@@ -1467,7 +1452,7 @@ def _run_tiled_matlab_demons_registration(
         tile_outputs.append((result.tile, flow_tile))
         tile_backend_metadata = dict(result.backend_metadata)
         tile_normalized = cast(
-            Dict[str, Any], tile_backend_metadata.get("normalized_result", {})
+            dict[str, Any], tile_backend_metadata.get("normalized_result", {})
         )
         tile_summaries.append(
             {
@@ -1547,7 +1532,7 @@ def _run_tiled_matlab_demons_registration(
 
 def _build_scope_descriptor(
     ref_clean_3d: FloatArray, scope_mode: str
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     z_dim, y_dim, x_dim = (int(value) for value in ref_clean_3d.shape)
     full_volume_shape = [z_dim, y_dim, x_dim]
 
@@ -1600,7 +1585,7 @@ def _build_scope_descriptor(
 
 
 def _crop_volume_to_scope(
-    img_3d: FloatArray, scope_descriptor: Dict[str, Any]
+    img_3d: FloatArray, scope_descriptor: dict[str, Any]
 ) -> FloatArray:
     z0, y0, x0 = (int(value) for value in scope_descriptor["region_origin_zyx"])
     dz, dy, dx = (int(value) for value in scope_descriptor["region_shape_zyx"])
@@ -1608,7 +1593,7 @@ def _crop_volume_to_scope(
     return img_3d[z0:z1, y0:y1, x0:x1]
 
 
-def _format_scope_descriptor(scope_descriptor: Dict[str, Any]) -> str:
+def _format_scope_descriptor(scope_descriptor: dict[str, Any]) -> str:
     coverage_mode = scope_descriptor["coverage_mode"]
     z0, y0, x0 = scope_descriptor["region_origin_zyx"]
     dz, dy, dx = scope_descriptor["region_shape_zyx"]
@@ -1622,22 +1607,22 @@ def _format_scope_descriptor(scope_descriptor: Dict[str, Any]) -> str:
 
 
 def _attach_local_flow_metadata(
-    backend_metadata: Optional[Dict[str, Any]],
+    backend_metadata: dict[str, Any] | None,
     *,
     provider: str,
     local_method: str,
     status: str,
     corr_after_global: float,
-    corr_after_local: Optional[float] = None,
-    reject_if_worse: Optional[bool] = None,
-    default_mode: Optional[str] = None,
-) -> Dict[str, Any]:
+    corr_after_local: float | None = None,
+    reject_if_worse: bool | None = None,
+    default_mode: str | None = None,
+) -> dict[str, Any]:
     metadata = dict(backend_metadata) if backend_metadata is not None else {}
     if default_mode is not None:
         metadata["mode"] = default_mode
     metadata.setdefault("provider", provider)
 
-    local_flow_metadata: Dict[str, Any] = {
+    local_flow_metadata: dict[str, Any] = {
         "provider": provider,
         "requested_local_method": local_method,
         "status": status,
@@ -1661,7 +1646,7 @@ def _attach_local_flow_metadata(
 def _local_execution_mode_for_strategy(
     *,
     strategy: _RoundRegistrationStrategy,
-    tiling_enabled: Optional[bool] = None,
+    tiling_enabled: bool | None = None,
     skipped: bool = False,
 ) -> str:
     if not strategy.enable_local or skipped:
@@ -1685,7 +1670,7 @@ def _local_execution_mode_for_strategy(
     return f"{strategy.local_provider}_{strategy.local_method}"
 
 
-def _build_scope_diagnostics(scope_descriptor: Mapping[str, Any]) -> Dict[str, Any]:
+def _build_scope_diagnostics(scope_descriptor: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "coverage_mode": scope_descriptor.get("coverage_mode"),
         "region_origin_zyx": list(scope_descriptor.get("region_origin_zyx", [])),
@@ -1711,7 +1696,7 @@ def _expected_local_flow_descriptor(
     strategy: _RoundRegistrationStrategy,
     volume_shape_zyx: Sequence[int],
     mip_shape_yx: Sequence[int],
-) -> Dict[str, Any] | None:
+) -> dict[str, Any] | None:
     if not strategy.enable_local:
         return None
     if strategy.local_method == "demons_3d":
@@ -1755,13 +1740,13 @@ class RegistrationEngine:
     def __init__(
         self,
         config: ExperimentConfig,
-        matlab_session_owner: Optional[MatlabSharedSessionOwner] = None,
+        matlab_session_owner: MatlabSharedSessionOwner | None = None,
     ):
         self.cfg = config
         self.reg_cfg = config.pipeline.registration
         self._matlab_session_owner = matlab_session_owner
-        self._matlab_backend: Optional[MATLABGlobalRegistrationBackend] = None
-        self._registration_diagnostics: Optional[RegistrationPerformanceRecorder] = None
+        self._matlab_backend: MATLABGlobalRegistrationBackend | None = None
+        self._registration_diagnostics: RegistrationPerformanceRecorder | None = None
 
     def close(self) -> None:
         """Release the lazily-created MATLAB registration backend, if any."""
@@ -1771,10 +1756,8 @@ class RegistrationEngine:
         self._matlab_backend = None
 
     def __del__(self):  # pragma: no cover - best-effort cleanup only
-        try:
+        with suppress(Exception):
             self.close()
-        except Exception:
-            pass
 
     def _get_matlab_backend(self) -> MATLABGlobalRegistrationBackend:
         if self._matlab_backend is None:
@@ -1786,13 +1769,13 @@ class RegistrationEngine:
 
     def _build_provenance(
         self,
-        transforms: Dict[Any, Any],
-        round_summary: Dict[int, Dict[str, str]],
+        transforms: dict[Any, Any],
+        round_summary: dict[int, dict[str, str]],
         started_at: str,
         ended_at: str,
-        backend_round_metadata: Optional[Dict[int, Dict[str, Any]]] = None,
-        registration_backend_details: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        backend_round_metadata: dict[int, dict[str, Any]] | None = None,
+        registration_backend_details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Build the transform-manifest provenance record.
 
         The provenance captures the requested registration intent, provider
@@ -1804,7 +1787,7 @@ class RegistrationEngine:
         execution_envelope = build_execution_envelope(self.cfg)
         release_contract = build_release_contract(self.cfg, transforms)
 
-        software_versions: Dict[str, str] = {
+        software_versions: dict[str, str] = {
             "Python": sys.version.split()[0],
             "NumPy": np.__version__,
         }
@@ -1820,7 +1803,7 @@ class RegistrationEngine:
             if isinstance(matlab_version, str) and matlab_version.strip():
                 software_versions["MATLAB"] = matlab_version
 
-        hardware_context: Dict[str, Any] = {
+        hardware_context: dict[str, Any] = {
             "cpu_count": os.cpu_count() or 1,
         }
         available_memory_bytes = _get_available_memory_bytes()
@@ -1828,7 +1811,6 @@ class RegistrationEngine:
             hardware_context["memory_available_bytes"] = available_memory_bytes
 
         config_source_path = self.cfg.config_source_path
-        config_hash = self.cfg.config_sha256 or "sha256:unknown"
         profile = release_contract["requested_intent"]["registration_profile"]
         expected_field_semantics = self.cfg.pipeline.field_semantics.as_dict()
         declared_field_semantics = (
@@ -1920,9 +1902,6 @@ class RegistrationEngine:
         runtime_context = {
             "pipeline_version": "0+unknown",
             "execution_timestamp": ended_at,
-            "environment_hash": _compute_environment_hash(
-                config_hash, execution_envelope, software_versions
-            ),
             "start_time": started_at,
             "end_time": ended_at,
             "duration_seconds": (
@@ -1935,7 +1914,6 @@ class RegistrationEngine:
                 "config_path": str(config_source_path)
                 if config_source_path is not None
                 else "inline-config",
-                "config_hash": config_hash,
                 "key_parameters": key_parameters,
             },
         }
@@ -1944,7 +1922,7 @@ class RegistrationEngine:
                 registration_backend_details
             )
 
-        stage_outcomes: Dict[str, Any] = {"round_summary": round_summary}
+        stage_outcomes: dict[str, Any] = {"round_summary": round_summary}
         if backend_round_metadata:
             stage_outcomes["registration_backend"] = {
                 "name": execution_envelope["registration_backend"],
@@ -1963,16 +1941,16 @@ class RegistrationEngine:
 
     def _save_transforms(
         self,
-        transforms: Dict[int, Dict[str, Any]],
+        transforms: dict[int, dict[str, Any]],
         fov_id: int,
-        provenance: Optional[Dict[str, Any]] = None,
+        provenance: dict[str, Any] | None = None,
     ):
         """Persist the full per-round transform manifest for one FOV."""
         base_dir = Path(self.cfg.pipeline.output.directory)
         save_transform_manifest(base_dir, fov_id, transforms, provenance=provenance)
 
     def _spill_round_flow_3d(
-        self, fov_id: int, round_id: int, round_transform: Dict[str, Any]
+        self, fov_id: int, round_id: int, round_transform: dict[str, Any]
     ) -> None:
         """Move large 3-D displacement fields to sidecar files.
 
@@ -2044,12 +2022,12 @@ class RegistrationEngine:
                 )
 
     def _annotate_transform_semantics(
-        self, transforms: Dict[int, Dict[str, Any]]
+        self, transforms: dict[int, dict[str, Any]]
     ) -> None:
         """Attach declared field-composition metadata to every round transform."""
         semantics = self.cfg.pipeline.registration.field_semantics.as_dict()
         recorded_at = _iso_utc_now()
-        for round_id, transform_data in transforms.items():
+        for transform_data in transforms.values():
             if (
                 not isinstance(transform_data, dict)
                 or "global_shift_3d" not in transform_data
@@ -2061,7 +2039,7 @@ class RegistrationEngine:
             }
 
     def _annotate_transform_scope(
-        self, transforms: Dict[int, Dict[str, Any]], scope_descriptor: Dict[str, Any]
+        self, transforms: dict[int, dict[str, Any]], scope_descriptor: dict[str, Any]
     ) -> None:
         """Attach full-FOV or tile-local coverage metadata to every transform."""
         for _, transform_data in transforms.items():
@@ -2161,11 +2139,11 @@ class RegistrationEngine:
     def _build_round_registration_strategy(
         self,
         *,
-        global_provider: Optional[str] = None,
-        local_provider: Optional[str] = None,
-        local_method: Optional[str] = None,
-        enable_local: Optional[bool] = None,
-        local_skip_if_global_corr_below: Optional[float] = None,
+        global_provider: str | None = None,
+        local_provider: str | None = None,
+        local_method: str | None = None,
+        enable_local: bool | None = None,
+        local_skip_if_global_corr_below: float | None = None,
     ) -> _RoundRegistrationStrategy:
         resolved_global_provider = cast(
             str,
@@ -2193,8 +2171,8 @@ class RegistrationEngine:
         global_handler_name = self._resolve_global_registration_handler_name(
             resolved_global_provider
         )
-        local_handler_name: Optional[str] = None
-        local_default_mode: Optional[str] = None
+        local_handler_name: str | None = None
+        local_default_mode: str | None = None
         if resolved_enable_local:
             try:
                 local_default_mode = _LOCAL_PROVIDER_DEFAULT_MODES[
@@ -2226,7 +2204,7 @@ class RegistrationEngine:
         ref_scope_3d: FloatArray,
         mov_scope_3d: FloatArray,
         **_: Any,
-    ) -> Tuple[FloatArray, float, Optional[Dict[str, Any]]]:
+    ) -> tuple[FloatArray, float, dict[str, Any] | None]:
         global_shift_3d, global_corr = compute_global_shift_3d(
             ref_scope_3d,
             mov_scope_3d,
@@ -2246,9 +2224,9 @@ class RegistrationEngine:
         ref_round: int,
         ref_scope_3d: FloatArray,
         mov_scope_3d: FloatArray,
-        scope_descriptor: Dict[str, Any],
+        scope_descriptor: dict[str, Any],
         **_: Any,
-    ) -> Tuple[FloatArray, float, Optional[Dict[str, Any]]]:
+    ) -> tuple[FloatArray, float, dict[str, Any] | None]:
         matlab_backend = self._get_matlab_backend()
         result = matlab_backend.compute_global_shift(
             ref_scope_3d,
@@ -2260,9 +2238,7 @@ class RegistrationEngine:
         )
         global_shift_3d = np.asarray(result["global_shift_3d"], dtype=np.float32)
         global_corr = float(result["global_corr"])
-        backend_metadata = cast(
-            Optional[Dict[str, Any]], result.get("backend_metadata")
-        )
+        backend_metadata = cast(dict[str, Any] | None, result.get("backend_metadata"))
         print(
             f"     MATLAB Global Shift (3D): {global_shift_3d}, Corr (Kernel): {global_corr:.4f}"
         )
@@ -2272,15 +2248,15 @@ class RegistrationEngine:
         self,
         *,
         handler_name: str,
-        provider: Optional[str] = None,
-        method: Optional[str] = None,
+        provider: str | None = None,
+        method: str | None = None,
         fov_id: int,
         round_id: int,
         ref_round: int,
         ref_scope_3d: FloatArray,
         mov_scope_3d: FloatArray,
-        scope_descriptor: Dict[str, Any],
-    ) -> Tuple[FloatArray, float, Optional[Dict[str, Any]]]:
+        scope_descriptor: dict[str, Any],
+    ) -> tuple[FloatArray, float, dict[str, Any] | None]:
         handler = cast(Any, getattr(self, handler_name))
         global_started = diagnostics_timer_start()
         memory_before = (
@@ -2331,7 +2307,7 @@ class RegistrationEngine:
         ref_mip_clean: FloatArray,
         mov_scope_3d: FloatArray,
         global_shift_3d: FloatArray,
-    ) -> Tuple[FloatArray, FloatArray, FloatArray, float]:
+    ) -> tuple[FloatArray, FloatArray, FloatArray, float]:
         mov_mip_clean = mov_scope_3d.max(axis=0)
         shift_2d = global_shift_3d[1:]
         mov_mip_shifted = np.asarray(
@@ -2356,11 +2332,11 @@ class RegistrationEngine:
         shift_2d: FloatArray,
         global_shift_3d: FloatArray,
         corr_after_global: float,
-        scope_descriptor: Dict[str, Any],
-        backend_metadata: Optional[Dict[str, Any]],
+        scope_descriptor: dict[str, Any],
+        backend_metadata: dict[str, Any] | None,
         local_provider: str,
         local_method: str,
-        local_handler_name: Optional[str] = None,
+        local_handler_name: str | None = None,
     ) -> _LocalRegistrationContext:
         reject_if_worse = bool(self.reg_cfg.guards.reject_if_correlation_worse)
         overlap_mask = compute_overlap_roi(
@@ -2394,10 +2370,10 @@ class RegistrationEngine:
         *,
         global_shift_3d: FloatArray,
         global_corr: float,
-        flow_2d: Optional[FloatArray],
-        flow_3d: Optional[FloatArray],
+        flow_2d: FloatArray | None,
+        flow_3d: FloatArray | None,
         final_corr: float,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         return {
             "global_shift_3d": np.asarray(global_shift_3d, dtype=np.float32),
             "global_corr": float(global_corr),
@@ -2470,7 +2446,7 @@ class RegistrationEngine:
         tiling_started = diagnostics_timer_start()
         tiling_layout = _resolve_demons_tiling_layout(
             cast(
-                Tuple[int, int, int],
+                tuple[int, int, int],
                 tuple(int(value) for value in mov_shifted_3d.shape),
             ),
             self.cfg.pipeline.registration.demons_3d,
@@ -2524,7 +2500,7 @@ class RegistrationEngine:
                     },
                 },
             )
-        tiling_summary: Optional[Dict[str, Any]] = None
+        tiling_summary: dict[str, Any] | None = None
         native_demons_started = diagnostics_timer_start()
         native_memory_before = (
             sample_process_memory()
@@ -2532,7 +2508,7 @@ class RegistrationEngine:
             else None
         )
         if tiling_layout is None:
-            native_pre_peak_profiles: Optional[list[Dict[str, Any]]] = (
+            native_pre_peak_profiles: list[dict[str, Any]] | None = (
                 []
                 if _pre_peak_native_provider_profile_enabled(
                     self.cfg.pipeline.registration.demons_3d
@@ -2861,7 +2837,7 @@ class RegistrationEngine:
         tiling_started = diagnostics_timer_start()
         tiling_layout = _resolve_demons_tiling_layout(
             cast(
-                Tuple[int, int, int],
+                tuple[int, int, int],
                 tuple(int(value) for value in mov_shifted_3d.shape),
             ),
             self.cfg.pipeline.registration.demons_3d,
@@ -2901,9 +2877,9 @@ class RegistrationEngine:
                     },
                 },
             )
-        tiling_summary: Optional[Dict[str, Any]] = None
-        local_result: Optional[Dict[str, Any]] = None
-        local_backend_details: Dict[str, Any]
+        tiling_summary: dict[str, Any] | None = None
+        local_result: dict[str, Any] | None = None
+        local_backend_details: dict[str, Any]
 
         if tiling_layout is None:
             matlab_local_started = diagnostics_timer_start()
@@ -2924,7 +2900,7 @@ class RegistrationEngine:
             validation_started = diagnostics_timer_start()
             flow_3d = np.asarray(local_result["flow_3d"], dtype=np.float32)
             local_backend_details = cast(
-                Dict[str, Any], local_result["backend_metadata"]
+                dict[str, Any], local_result["backend_metadata"]
             )
             if self._registration_diagnostics is not None and context.round_id >= 0:
                 self._registration_diagnostics.record_local_internal_phase(
@@ -3017,7 +2993,7 @@ class RegistrationEngine:
                 details=bounded_qc.diagnostics,
             )
         local_backend_metadata = (
-            dict(cast(Dict[str, Any], local_result["backend_metadata"]))
+            dict(cast(dict[str, Any], local_result["backend_metadata"]))
             if local_result is not None
             else dict(local_backend_details)
         )
@@ -3077,9 +3053,9 @@ class RegistrationEngine:
         ref_scope_3d: FloatArray,
         ref_mip_clean: FloatArray,
         mov_scope_3d: FloatArray,
-        scope_descriptor: Dict[str, Any],
-        strategy: Optional[_RoundRegistrationStrategy] = None,
-    ) -> Tuple[Dict[str, Any], FloatArray, Optional[Dict[str, Any]]]:
+        scope_descriptor: dict[str, Any],
+        strategy: _RoundRegistrationStrategy | None = None,
+    ) -> tuple[dict[str, Any], FloatArray, dict[str, Any] | None]:
         resolved_strategy = strategy or self._build_round_registration_strategy()
 
         global_shift_3d, global_corr, backend_metadata = self._run_global_registration(
@@ -3107,7 +3083,7 @@ class RegistrationEngine:
                 elapsed_wall_ms=elapsed_ms_since(post_global_started),
                 corr_after_global=float(corr_after_global),
             )
-            tiling_flag: Optional[bool] = None
+            tiling_flag: bool | None = None
             if (
                 resolved_strategy.local_method == "demons_3d"
                 and resolved_strategy.enable_local
@@ -3204,7 +3180,8 @@ class RegistrationEngine:
             if corr_after_global < resolved_strategy.local_skip_if_global_corr_below:
                 apply_global_only = True
                 warnings.warn(
-                    f"Low correlation {corr_after_global:.3f}, skipping local."
+                    f"Low correlation {corr_after_global:.3f}, skipping local.",
+                    stacklevel=2,
                 )
                 local_skip_started = diagnostics_timer_start()
                 backend_metadata = _attach_local_flow_metadata(
@@ -3377,7 +3354,7 @@ class RegistrationEngine:
         ref_scope_3d: FloatArray,
         ref_mip_clean: FloatArray,
         mov_scope_3d: FloatArray,
-    ) -> Tuple[Dict[str, Any], FloatArray, Optional[Dict[str, Any]]]:
+    ) -> tuple[dict[str, Any], FloatArray, dict[str, Any] | None]:
         """Legacy native wrapper that delegates to the canonical round authority."""
         return self._register_round_orchestrated(
             fov_id=-1,
@@ -3402,8 +3379,8 @@ class RegistrationEngine:
         ref_scope_3d: FloatArray,
         ref_mip_clean: FloatArray,
         mov_scope_3d: FloatArray,
-        scope_descriptor: Dict[str, Any],
-    ) -> Tuple[Dict[str, Any], FloatArray, Optional[Dict[str, Any]]]:
+        scope_descriptor: dict[str, Any],
+    ) -> tuple[dict[str, Any], FloatArray, dict[str, Any] | None]:
         """Legacy MATLAB wrapper that delegates to the canonical round authority."""
         return self._register_round_orchestrated(
             fov_id=fov_id,
@@ -3428,8 +3405,8 @@ class RegistrationEngine:
         ref_scope_3d: FloatArray,
         ref_mip_clean: FloatArray,
         mov_scope_3d: FloatArray,
-        scope_descriptor: Dict[str, Any],
-    ) -> Tuple[Dict[str, Any], FloatArray, Optional[Dict[str, Any]]]:
+        scope_descriptor: dict[str, Any],
+    ) -> tuple[dict[str, Any], FloatArray, dict[str, Any] | None]:
         """Register one moving round against the reference round.
 
         ``ref_scope_3d`` and ``mov_scope_3d`` are already cropped to the declared
@@ -3451,17 +3428,11 @@ class RegistrationEngine:
             strategy=strategy,
         )
 
-    def register_fov(
-        self, data: xr.DataArray, fov_id: int
-    ) -> Dict[int, Dict[str, Any]]:
-        """Register all configured rounds for one FOV and reload the manifest.
+    def register_fov(self, fov_id: int) -> dict[int, dict[str, Any]]:
+        """Register the configured rounds from canonical clean images.
 
-        ``data`` supplies the round list and FOV context from ``ImageLoader``;
-        registration itself reloads canonical clean images from disk so provider
-        and preprocessing provenance stay tied to the output contract. The
-        manifest returned by this method is already materialized enough for the
-        next stage, but the large 3-D flow fields may remain sidecar descriptors
-        until extraction requests them.
+        The returned manifest keeps dense 3-D flow fields as sidecar descriptors
+        until a consumer requests them. No raw image index is needed here.
         """
         base_dir = Path(self.cfg.pipeline.output.directory)
         diagnostics = RegistrationPerformanceRecorder(
@@ -3473,10 +3444,10 @@ class RegistrationEngine:
         registration_started = diagnostics_timer_start()
 
         ref_round = self.reg_cfg.reference_round
-        all_rounds = sorted(data.coords["round"].values)
+        all_rounds = sorted(self.cfg.dataset.round_structure)
         run_started_at = _iso_utc_now()
-        round_summary: Dict[int, Dict[str, str]] = {}
-        backend_round_metadata: Dict[int, Dict[str, Any]] = {}
+        round_summary: dict[int, dict[str, str]] = {}
+        backend_round_metadata: dict[int, dict[str, Any]] = {}
 
         print(f"\n{'=' * 60}")
         print(f"  [Registration] FOV {fov_id} | Reference: Round {ref_round}")

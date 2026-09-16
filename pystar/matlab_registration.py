@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -34,18 +35,20 @@ from .matlab_engine_bootstrap import (
 )
 from .matlab_runtime import (
     collect_runtime_file_records as _collect_runtime_file_records_from_manifest,
+)
+from .matlab_runtime import (
     format_exception_message as _format_exception_message,
+)
+from .matlab_runtime import (
     load_validated_runtime_manifest,
     resolve_repo_runtime_path,
     resolve_staged_output_path,
     trusted_matlab_runtime_root,
-    validate_manifest_declares_entrypoint_file,
     validate_configured_entrypoint_contract,
+    validate_manifest_declares_entrypoint_file,
     validate_runtime_step_metadata,
     write_staged_3d_volume_tiff,
-    sha256_file,
 )
-
 
 MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME = "runtime_manifest.json"
 MATLAB_SUPPORTED_SHIFT_ORDERS = {"z_y_x", "dz_dy_dx", "dy_dx_dz", "yxz"}
@@ -66,7 +69,7 @@ def _build_common_registration_plan(
     scope_descriptor: Mapping[str, Any],
     volume_shape_zyx: tuple[int, int, int],
     compute_tile: Mapping[str, Any] | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build the shared MATLAB registration plan fields for global/local calls.
 
     The plan describes both the staged subvolume (`volume_shape_zyx`) and the
@@ -89,7 +92,9 @@ def _build_common_registration_plan(
         "scope_mode": str(scope_descriptor.get("coverage_mode")),
         "scope_region_zyx": list(scope_descriptor.get("region_origin_zyx", [])),
         "scope_shape_zyx": list(scope_descriptor.get("region_shape_zyx", [])),
-        "full_volume_shape_zyx": list(scope_descriptor.get("full_volume_shape_zyx", [])),
+        "full_volume_shape_zyx": list(
+            scope_descriptor.get("full_volume_shape_zyx", [])
+        ),
         "volume_shape_zyx": [int(value) for value in volume_shape_zyx],
         "downsample_factor": int(config.pipeline.registration.downsample_factor),
         "global_max_shift": int(config.pipeline.registration.global_max_shift),
@@ -104,13 +109,27 @@ def _build_common_registration_plan(
         plan["tile_index"] = int(scope_descriptor["tile_index"])
     if compute_tile is not None:
         plan["compute_tile_index"] = int(compute_tile["tile_index"])
-        plan["compute_tile_grid_position_yx"] = [int(value) for value in compute_tile["grid_position_yx"]]
-        plan["compute_tile_grid_shape_yx"] = [int(value) for value in compute_tile["grid_shape_yx"]]
-        plan["compute_tile_origin_zyx"] = [int(value) for value in compute_tile["region_origin_zyx"]]
-        plan["compute_tile_shape_zyx"] = [int(value) for value in compute_tile["region_shape_zyx"]]
-        plan["compute_tile_write_origin_zyx"] = [int(value) for value in compute_tile["write_origin_zyx"]]
-        plan["compute_tile_write_shape_zyx"] = [int(value) for value in compute_tile["write_shape_zyx"]]
-        plan["compute_tile_write_offset_zyx"] = [int(value) for value in compute_tile["write_offset_zyx"]]
+        plan["compute_tile_grid_position_yx"] = [
+            int(value) for value in compute_tile["grid_position_yx"]
+        ]
+        plan["compute_tile_grid_shape_yx"] = [
+            int(value) for value in compute_tile["grid_shape_yx"]
+        ]
+        plan["compute_tile_origin_zyx"] = [
+            int(value) for value in compute_tile["region_origin_zyx"]
+        ]
+        plan["compute_tile_shape_zyx"] = [
+            int(value) for value in compute_tile["region_shape_zyx"]
+        ]
+        plan["compute_tile_write_origin_zyx"] = [
+            int(value) for value in compute_tile["write_origin_zyx"]
+        ]
+        plan["compute_tile_write_shape_zyx"] = [
+            int(value) for value in compute_tile["write_shape_zyx"]
+        ]
+        plan["compute_tile_write_offset_zyx"] = [
+            int(value) for value in compute_tile["write_offset_zyx"]
+        ]
 
     return plan
 
@@ -123,7 +142,7 @@ def build_matlab_registration_plan(
     reference_round: int,
     scope_descriptor: Mapping[str, Any],
     volume_shape_zyx: tuple[int, int, int],
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build the JSON plan for MATLAB global registration of one round."""
 
     return _build_common_registration_plan(
@@ -145,7 +164,7 @@ def build_matlab_local_registration_plan(
     scope_descriptor: Mapping[str, Any],
     volume_shape_zyx: tuple[int, int, int],
     compute_tile: Mapping[str, Any] | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build the JSON plan for MATLAB local 3D Demons registration.
 
     MATLAB local registration is intentionally limited to `demons_3d` here.  The
@@ -185,15 +204,6 @@ def build_matlab_local_registration_plan(
     return plan
 
 
-def _runtime_manifest_identity(runtime_manifest_path: Path) -> Dict[str, str]:
-    """Return stable runtime manifest identity for request equivalence evidence."""
-
-    return {
-        "path": str(runtime_manifest_path),
-        "sha256": sha256_file(runtime_manifest_path),
-    }
-
-
 def resolve_matlab_registration_runtime_path(config: ExperimentConfig) -> Path:
     """Resolve the configured MATLAB registration runtime directory."""
 
@@ -204,7 +214,7 @@ def resolve_matlab_registration_runtime_path(config: ExperimentConfig) -> Path:
     )
 
 
-def load_matlab_registration_runtime_manifest(runtime_dir: Path) -> Dict[str, Any]:
+def load_matlab_registration_runtime_manifest(runtime_dir: Path) -> dict[str, Any]:
     """Load and validate the MATLAB registration runtime manifest."""
 
     manifest = load_validated_runtime_manifest(
@@ -263,23 +273,33 @@ class MATLABRegistrationBackend:
         self,
         config: ExperimentConfig,
         *,
-        engine_factory: Optional[Callable[[], Any]] = None,
+        engine_factory: Callable[[], Any] | None = None,
         matlab_session_owner: MatlabSharedSessionOwner | None = None,
     ) -> None:
         self.config = config
         self.engine_factory = engine_factory
         self.matlab_session_owner = matlab_session_owner
         self.runtime_dir = resolve_matlab_registration_runtime_path(config)
-        self.runtime_manifest = load_matlab_registration_runtime_manifest(self.runtime_dir)
+        self.runtime_manifest = load_matlab_registration_runtime_manifest(
+            self.runtime_dir
+        )
         self.entrypoint = config.providers.matlab.registration.entrypoint
-        self.local_entrypoints = dict(config.providers.matlab.registration.local_entrypoints)
+        self.local_entrypoints = dict(
+            config.providers.matlab.registration.local_entrypoints
+        )
         self.local_entrypoint = self.local_entrypoints.get(
             "demons_3d",
             str(self.runtime_manifest.get("local_entrypoint", "")).strip(),
         )
         _validate_runtime_entrypoint_contract(self.runtime_manifest, self.entrypoint)
-        manifest_local_entrypoint = str(self.runtime_manifest.get("local_entrypoint", "")).strip()
-        if manifest_local_entrypoint and self.local_entrypoint and self.local_entrypoint != manifest_local_entrypoint:
+        manifest_local_entrypoint = str(
+            self.runtime_manifest.get("local_entrypoint", "")
+        ).strip()
+        if (
+            manifest_local_entrypoint
+            and self.local_entrypoint
+            and self.local_entrypoint != manifest_local_entrypoint
+        ):
             raise ValueError(
                 "providers.matlab.registration.local_entrypoints['demons_3d'] must match the repo-local MATLAB runtime manifest. "
                 f"Config local entrypoint={self.local_entrypoint!r}, manifest local entrypoint={manifest_local_entrypoint!r}"
@@ -322,8 +342,12 @@ class MATLABRegistrationBackend:
     def _resolve_entrypoint_callable(self, entrypoint_name: str) -> Any:
         return self._session_capsule.resolve_callable(entrypoint_name)
 
-    def _resolve_runtime_file_records(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        return self._session_capsule.validate_runtime_files(self._collect_runtime_file_records)
+    def _resolve_runtime_file_records(
+        self,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        return self._session_capsule.validate_runtime_files(
+            self._collect_runtime_file_records
+        )
 
     def _runtime_file_records_for_provenance(self) -> list[dict[str, Any]]:
         cached_records = self._session_capsule.peek_runtime_file_records()
@@ -341,7 +365,9 @@ class MATLABRegistrationBackend:
 
     def _normalize_input_volume(self, volume: NDArray[Any]) -> NDArray[Any]:
         if volume.ndim != 3:
-            raise ValueError(f"MATLAB registration expects a 3D volume, got ndim={volume.ndim}")
+            raise ValueError(
+                f"MATLAB registration expects a 3D volume, got ndim={volume.ndim}"
+            )
 
         matlab_cfg = self.config.providers.matlab.registration
 
@@ -359,7 +385,9 @@ class MATLABRegistrationBackend:
                 return np.rint(arr).astype(np.uint8)
             return np.clip(arr, 0, 255).astype(np.uint8)
 
-        raise ValueError(f"Unsupported providers.matlab.registration.input_volume_dtype={matlab_cfg.input_volume_dtype!r}")
+        raise ValueError(
+            f"Unsupported providers.matlab.registration.input_volume_dtype={matlab_cfg.input_volume_dtype!r}"
+        )
 
     def _validate_global_response_metadata(
         self,
@@ -384,22 +412,34 @@ class MATLABRegistrationBackend:
 
         global_shift = metadata.get("global_shift")
         if not isinstance(global_shift, list) or len(global_shift) != 3:
-            raise ValueError("MATLAB registration metadata must declare global_shift as a length-3 list")
+            raise ValueError(
+                "MATLAB registration metadata must declare global_shift as a length-3 list"
+            )
         if any(not isinstance(value, (int, float)) for value in global_shift):
-            raise ValueError("MATLAB registration metadata global_shift entries must be numeric")
+            raise ValueError(
+                "MATLAB registration metadata global_shift entries must be numeric"
+            )
 
         global_corr = metadata.get("global_corr")
         if not isinstance(global_corr, (int, float)):
-            raise ValueError("MATLAB registration metadata must declare numeric global_corr")
+            raise ValueError(
+                "MATLAB registration metadata must declare numeric global_corr"
+            )
 
         metadata_round_id = metadata.get("round_id")
-        if not isinstance(metadata_round_id, (int, float)) or int(metadata_round_id) != round_id:
+        if (
+            not isinstance(metadata_round_id, (int, float))
+            or int(metadata_round_id) != round_id
+        ):
             raise ValueError(
                 f"MATLAB registration metadata round_id mismatch: expected {round_id}, got {metadata_round_id!r}"
             )
 
         metadata_reference_round = metadata.get("reference_round")
-        if not isinstance(metadata_reference_round, (int, float)) or int(metadata_reference_round) != reference_round:
+        if (
+            not isinstance(metadata_reference_round, (int, float))
+            or int(metadata_reference_round) != reference_round
+        ):
             raise ValueError(
                 "MATLAB registration metadata reference_round mismatch: "
                 f"expected {reference_round}, got {metadata_reference_round!r}"
@@ -421,13 +461,19 @@ class MATLABRegistrationBackend:
         expected_shape_zyx: tuple[int, int, int],
     ) -> Path:
         metadata_round_id = metadata.get("round_id")
-        if not isinstance(metadata_round_id, (int, float)) or int(metadata_round_id) != round_id:
+        if (
+            not isinstance(metadata_round_id, (int, float))
+            or int(metadata_round_id) != round_id
+        ):
             raise ValueError(
                 f"MATLAB local-registration metadata round_id mismatch: expected {round_id}, got {metadata_round_id!r}"
             )
 
         metadata_reference_round = metadata.get("reference_round")
-        if not isinstance(metadata_reference_round, (int, float)) or int(metadata_reference_round) != reference_round:
+        if (
+            not isinstance(metadata_reference_round, (int, float))
+            or int(metadata_reference_round) != reference_round
+        ):
             raise ValueError(
                 "MATLAB local-registration metadata reference_round mismatch: "
                 f"expected {reference_round}, got {metadata_reference_round!r}"
@@ -469,22 +515,35 @@ class MATLABRegistrationBackend:
             )
 
         global_shift_already_applied = metadata.get("global_shift_already_applied")
-        if not isinstance(global_shift_already_applied, bool) or not global_shift_already_applied:
+        if (
+            not isinstance(global_shift_already_applied, bool)
+            or not global_shift_already_applied
+        ):
             raise ValueError(
                 "MATLAB local-registration metadata must declare global_shift_already_applied=true"
             )
 
         flow_variable = metadata.get("flow_variable")
         if not isinstance(flow_variable, str) or not flow_variable.strip():
-            raise ValueError("MATLAB local-registration metadata must declare a non-empty flow_variable")
+            raise ValueError(
+                "MATLAB local-registration metadata must declare a non-empty flow_variable"
+            )
 
         flow_shape_yxz_component = metadata.get("flow_shape_yxz_component")
-        if not isinstance(flow_shape_yxz_component, list) or len(flow_shape_yxz_component) != 4:
+        if (
+            not isinstance(flow_shape_yxz_component, list)
+            or len(flow_shape_yxz_component) != 4
+        ):
             raise ValueError(
                 "MATLAB local-registration metadata must declare flow_shape_yxz_component as a length-4 list"
             )
-        if any(not isinstance(value, (int, float)) or int(value) <= 0 for value in flow_shape_yxz_component):
-            raise ValueError("MATLAB local-registration metadata flow_shape_yxz_component entries must be positive")
+        if any(
+            not isinstance(value, (int, float)) or int(value) <= 0
+            for value in flow_shape_yxz_component
+        ):
+            raise ValueError(
+                "MATLAB local-registration metadata flow_shape_yxz_component entries must be positive"
+            )
 
         expected_shape_yxz_component = [
             int(expected_shape_zyx[1]),
@@ -515,7 +574,9 @@ class MATLABRegistrationBackend:
 
         return flow_output_path
 
-    def _normalize_global_shift_zyx(self, metadata: Mapping[str, Any]) -> NDArray[np.float32]:
+    def _normalize_global_shift_zyx(
+        self, metadata: Mapping[str, Any]
+    ) -> NDArray[np.float32]:
         shift_order = str(metadata["shift_order"])
         shift_values = np.asarray(metadata["global_shift"], dtype=np.float32)
 
@@ -523,7 +584,9 @@ class MATLABRegistrationBackend:
             return np.asarray(shift_values, dtype=np.float32)
 
         if shift_order in {"dy_dx_dz", "yxz"}:
-            return np.asarray([shift_values[2], shift_values[0], shift_values[1]], dtype=np.float32)
+            return np.asarray(
+                [shift_values[2], shift_values[0], shift_values[1]], dtype=np.float32
+            )
 
         raise ValueError(f"Unsupported MATLAB registration shift_order={shift_order!r}")
 
@@ -551,7 +614,9 @@ class MATLABRegistrationBackend:
                 f"MATLAB local-registration raw flow for round {round_id} must have 3 components, got {raw_flow.shape[-1]}"
             )
 
-        expected_shape = tuple(int(value) for value in metadata["flow_shape_yxz_component"])
+        expected_shape = tuple(
+            int(value) for value in metadata["flow_shape_yxz_component"]
+        )
         if tuple(raw_flow.shape) != expected_shape:
             raise ValueError(
                 f"MATLAB local-registration raw flow shape mismatch for round {round_id}: "
@@ -567,9 +632,11 @@ class MATLABRegistrationBackend:
         dz_zyx = np.transpose(dz_yxz, (2, 0, 1))
         return np.stack([dz_zyx, dy_zyx, dx_zyx], axis=0).astype(np.float32, copy=False)
 
-    def build_provenance_trace(self, round_results: Mapping[int, Mapping[str, Any]]) -> Dict[str, Any]:
+    def build_provenance_trace(
+        self, round_results: Mapping[int, Mapping[str, Any]]
+    ) -> dict[str, Any]:
         matlab_version = None
-        normalized_round_results: Dict[str, Any] = {}
+        normalized_round_results: dict[str, Any] = {}
         mode_status = "experimental_global_only"
 
         for round_id, result in round_results.items():
@@ -585,21 +652,31 @@ class MATLABRegistrationBackend:
                     local_metadata = local_flow.get("matlab_metadata")
                     if isinstance(local_metadata, Mapping):
                         candidate_version = local_metadata.get("matlab_version")
-                        if isinstance(candidate_version, str) and candidate_version.strip():
+                        if (
+                            isinstance(candidate_version, str)
+                            and candidate_version.strip()
+                        ):
                             matlab_version = candidate_version
-            if isinstance(result_mapping.get("local_flow"), Mapping) or result_mapping.get("mode") == "experimental_local_kernel_swap":
+            if (
+                isinstance(result_mapping.get("local_flow"), Mapping)
+                or result_mapping.get("mode") == "experimental_local_kernel_swap"
+            ):
                 mode_status = "experimental_local_kernel_swap"
             normalized_round_results[str(int(round_id))] = result_mapping
 
-        trace: Dict[str, Any] = {
+        trace: dict[str, Any] = {
             "backend": "matlab_extracted",
             "mode_status": mode_status,
             "runtime_path": str(self.runtime_dir),
-            "runtime_manifest": str(self.runtime_dir / MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME),
+            "runtime_manifest": str(
+                self.runtime_dir / MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME
+            ),
             "entrypoint": self.entrypoint,
             "runtime_files": self._runtime_file_records_for_provenance(),
             "round_results": normalized_round_results,
-            "session_lifecycle": snapshot_matlab_session_lifecycle(self._session_lifecycle),
+            "session_lifecycle": snapshot_matlab_session_lifecycle(
+                self._session_lifecycle
+            ),
             "session_lifecycle_summary": self._session_lifecycle_summary,
         }
         boundary_traces: list[Mapping[str, Any]] = []
@@ -615,7 +692,9 @@ class MATLABRegistrationBackend:
                 if isinstance(local_boundary_trace, Mapping):
                     boundary_traces.append(local_boundary_trace)
         if boundary_traces:
-            trace["boundary_instrumentation_summary"] = summarize_matlab_boundary_traces(boundary_traces)
+            trace["boundary_instrumentation_summary"] = (
+                summarize_matlab_boundary_traces(boundary_traces)
+            )
         if self.local_entrypoint:
             trace["local_entrypoint"] = self.local_entrypoint
         if matlab_version is not None:
@@ -631,7 +710,7 @@ class MATLABRegistrationBackend:
         round_id: int,
         reference_round: int,
         scope_descriptor: Mapping[str, Any],
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         boundary_trace = create_matlab_boundary_trace(
             stage_name="matlab_registration_global",
             runtime_dir=self.runtime_dir,
@@ -652,7 +731,11 @@ class MATLABRegistrationBackend:
             round_id=round_id,
             reference_round=reference_round,
             scope_descriptor=scope_descriptor,
-            volume_shape_zyx=(int(ref_volume.shape[0]), int(ref_volume.shape[1]), int(ref_volume.shape[2])),
+            volume_shape_zyx=(
+                int(ref_volume.shape[0]),
+                int(ref_volume.shape[1]),
+                int(ref_volume.shape[2]),
+            ),
         )
 
         runtime_validation_started = time.perf_counter()
@@ -660,7 +743,9 @@ class MATLABRegistrationBackend:
         record_matlab_boundary_phase(
             boundary_trace,
             phase_name="runtime_file_validation",
-            duration_ms=round((time.perf_counter() - runtime_validation_started) * 1000.0, 3),
+            duration_ms=round(
+                (time.perf_counter() - runtime_validation_started) * 1000.0, 3
+            ),
             seam_cost_key="runtime_file_validation_ms",
             details={
                 "runtime_file_count": len(runtime_files),
@@ -686,7 +771,9 @@ class MATLABRegistrationBackend:
                 details=session_bootstrap,
             )
 
-        with TemporaryDirectory(prefix=f"pystar_matlab_registration_fov{fov_id}_round{round_id}_") as tmpdir:
+        with TemporaryDirectory(
+            prefix=f"pystar_matlab_registration_fov{fov_id}_round{round_id}_"
+        ) as tmpdir:
             tmpdir_path = Path(tmpdir)
             ref_path = tmpdir_path / f"reference_round_{reference_round}.tif"
             moving_path = tmpdir_path / f"moving_round_{round_id}.tif"
@@ -696,11 +783,17 @@ class MATLABRegistrationBackend:
             record_matlab_boundary_phase(
                 boundary_trace,
                 phase_name="input_staging",
-                duration_ms=round((time.perf_counter() - input_staging_started) * 1000.0, 3),
+                duration_ms=round(
+                    (time.perf_counter() - input_staging_started) * 1000.0, 3
+                ),
                 seam_cost_key="input_staging_ms",
                 details={
                     "staged_inputs": [ref_path.name, moving_path.name],
-                    "volume_shape_zyx": [int(ref_volume.shape[0]), int(ref_volume.shape[1]), int(ref_volume.shape[2])],
+                    "volume_shape_zyx": [
+                        int(ref_volume.shape[0]),
+                        int(ref_volume.shape[1]),
+                        int(ref_volume.shape[2]),
+                    ],
                 },
             )
 
@@ -722,9 +815,13 @@ class MATLABRegistrationBackend:
             record_matlab_boundary_phase(
                 boundary_trace,
                 phase_name="matlab_call",
-                duration_ms=round((time.perf_counter() - matlab_call_started) * 1000.0, 3),
+                duration_ms=round(
+                    (time.perf_counter() - matlab_call_started) * 1000.0, 3
+                ),
                 seam_cost_key="matlab_call_ms",
-                details={"request_volume_shape_zyx": request_payload.get("volume_shape_zyx")},
+                details={
+                    "request_volume_shape_zyx": request_payload.get("volume_shape_zyx")
+                },
             )
 
         if not isinstance(metadata_json, str):
@@ -743,7 +840,9 @@ class MATLABRegistrationBackend:
                 )
             ) from exc
         if not isinstance(metadata, dict):
-            raise ValueError("MATLAB registration metadata payload must decode to a JSON object")
+            raise ValueError(
+                "MATLAB registration metadata payload must decode to a JSON object"
+            )
 
         self._validate_global_response_metadata(
             metadata,
@@ -755,17 +854,23 @@ class MATLABRegistrationBackend:
         record_matlab_boundary_phase(
             boundary_trace,
             phase_name="result_validation",
-            duration_ms=round((time.perf_counter() - result_validation_started) * 1000.0, 3),
+            duration_ms=round(
+                (time.perf_counter() - result_validation_started) * 1000.0, 3
+            ),
             seam_cost_key="result_validation_ms",
             details={
-                "reported_step_count": len(metadata.get("steps", [])) if isinstance(metadata.get("steps"), list) else 0,
+                "reported_step_count": len(metadata.get("steps", []))
+                if isinstance(metadata.get("steps"), list)
+                else 0,
                 "global_corr": global_corr,
             },
         )
         finalized_boundary_trace = finalize_matlab_boundary_trace(
             boundary_trace,
             session=self._session_lifecycle,
-            engine_reused_this_call=bool(engine_acquire.get("engine_reused_this_call", False)),
+            engine_reused_this_call=bool(
+                engine_acquire.get("engine_reused_this_call", False)
+            ),
         )
 
         return {
@@ -777,7 +882,9 @@ class MATLABRegistrationBackend:
                 "mode": "experimental_global_shift_only",
                 "runtime": {
                     "runtime_path": str(self.runtime_dir),
-                    "runtime_manifest": str(self.runtime_dir / MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME),
+                    "runtime_manifest": str(
+                        self.runtime_dir / MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME
+                    ),
                     "entrypoint": self.entrypoint,
                 },
                 "request": request_payload,
@@ -792,7 +899,9 @@ class MATLABRegistrationBackend:
                     "global_corr": global_corr,
                 },
                 "boundary_instrumentation": finalized_boundary_trace,
-                "session_lifecycle": snapshot_matlab_session_lifecycle(self._session_lifecycle),
+                "session_lifecycle": snapshot_matlab_session_lifecycle(
+                    self._session_lifecycle
+                ),
                 "session_lifecycle_summary": self._session_lifecycle_summary,
             },
         }
@@ -807,7 +916,7 @@ class MATLABRegistrationBackend:
         reference_round: int,
         scope_descriptor: Mapping[str, Any],
         compute_tile: Mapping[str, Any] | None = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         if not self.local_entrypoint:
             raise RuntimeError(
                 "MATLAB registration runtime manifest does not declare local_entrypoint required for local demons kernel"
@@ -823,7 +932,9 @@ class MATLABRegistrationBackend:
                 "round_id": int(round_id),
                 "reference_round": int(reference_round),
                 "coverage_mode": scope_descriptor.get("coverage_mode"),
-                "compute_tile_index": None if compute_tile is None else compute_tile.get("tile_index"),
+                "compute_tile_index": None
+                if compute_tile is None
+                else compute_tile.get("tile_index"),
             },
         )
 
@@ -849,17 +960,20 @@ class MATLABRegistrationBackend:
 
         runtime_validation_started = time.perf_counter()
         runtime_files, runtime_validation_details = self._resolve_runtime_file_records()
-        runtime_manifest_path = self.runtime_dir / MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME
+        runtime_manifest_path = (
+            self.runtime_dir / MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME
+        )
         request_payload["runtime"] = {
             "runtime_path": str(self.runtime_dir),
             "runtime_manifest": str(runtime_manifest_path),
-            "runtime_manifest_sha256": _runtime_manifest_identity(runtime_manifest_path)["sha256"],
             "entrypoint": self.local_entrypoint,
         }
         record_matlab_boundary_phase(
             boundary_trace,
             phase_name="runtime_file_validation",
-            duration_ms=round((time.perf_counter() - runtime_validation_started) * 1000.0, 3),
+            duration_ms=round(
+                (time.perf_counter() - runtime_validation_started) * 1000.0, 3
+            ),
             seam_cost_key="runtime_file_validation_ms",
             details={
                 "runtime_file_count": len(runtime_files),
@@ -885,7 +999,9 @@ class MATLABRegistrationBackend:
                 details=session_bootstrap,
             )
 
-        with TemporaryDirectory(prefix=f"pystar_matlab_local_registration_fov{fov_id}_round{round_id}_") as tmpdir:
+        with TemporaryDirectory(
+            prefix=f"pystar_matlab_local_registration_fov{fov_id}_round{round_id}_"
+        ) as tmpdir:
             tmpdir_path = Path(tmpdir)
             ref_path = tmpdir_path / f"reference_round_{reference_round}.tif"
             moving_path = tmpdir_path / f"moving_round_{round_id}.tif"
@@ -897,12 +1013,18 @@ class MATLABRegistrationBackend:
             record_matlab_boundary_phase(
                 boundary_trace,
                 phase_name="input_staging",
-                duration_ms=round((time.perf_counter() - input_staging_started) * 1000.0, 3),
+                duration_ms=round(
+                    (time.perf_counter() - input_staging_started) * 1000.0, 3
+                ),
                 seam_cost_key="input_staging_ms",
                 details={
                     "staged_inputs": [ref_path.name, moving_path.name],
                     "flow_output_name": flow_output_path.name,
-                    "volume_shape_zyx": [int(ref_volume.shape[0]), int(ref_volume.shape[1]), int(ref_volume.shape[2])],
+                    "volume_shape_zyx": [
+                        int(ref_volume.shape[0]),
+                        int(ref_volume.shape[1]),
+                        int(ref_volume.shape[2]),
+                    ],
                 },
             )
 
@@ -924,11 +1046,15 @@ class MATLABRegistrationBackend:
             record_matlab_boundary_phase(
                 boundary_trace,
                 phase_name="matlab_call",
-                duration_ms=round((time.perf_counter() - matlab_call_started) * 1000.0, 3),
+                duration_ms=round(
+                    (time.perf_counter() - matlab_call_started) * 1000.0, 3
+                ),
                 seam_cost_key="matlab_call_ms",
                 details={
                     "request_volume_shape_zyx": request_payload.get("volume_shape_zyx"),
-                    "compute_tile_index": None if compute_tile is None else compute_tile.get("tile_index"),
+                    "compute_tile_index": None
+                    if compute_tile is None
+                    else compute_tile.get("tile_index"),
                 },
             )
 
@@ -948,22 +1074,32 @@ class MATLABRegistrationBackend:
                     )
                 ) from exc
             if not isinstance(metadata, dict):
-                raise ValueError("MATLAB local-registration metadata payload must decode to a JSON object")
+                raise ValueError(
+                    "MATLAB local-registration metadata payload must decode to a JSON object"
+                )
 
             validated_flow_output_path = self._validate_local_response_metadata(
                 metadata,
                 round_id=round_id,
                 reference_round=reference_round,
                 tmpdir_path=tmpdir_path,
-                expected_shape_zyx=(int(ref_volume.shape[0]), int(ref_volume.shape[1]), int(ref_volume.shape[2])),
+                expected_shape_zyx=(
+                    int(ref_volume.shape[0]),
+                    int(ref_volume.shape[1]),
+                    int(ref_volume.shape[2]),
+                ),
             )
             record_matlab_boundary_phase(
                 boundary_trace,
                 phase_name="result_validation",
-                duration_ms=round((time.perf_counter() - result_validation_started) * 1000.0, 3),
+                duration_ms=round(
+                    (time.perf_counter() - result_validation_started) * 1000.0, 3
+                ),
                 seam_cost_key="result_validation_ms",
                 details={
-                    "reported_step_count": len(metadata.get("steps", [])) if isinstance(metadata.get("steps"), list) else 0,
+                    "reported_step_count": len(metadata.get("steps", []))
+                    if isinstance(metadata.get("steps"), list)
+                    else 0,
                     "validated_flow_output_name": validated_flow_output_path.name,
                 },
             )
@@ -976,14 +1112,18 @@ class MATLABRegistrationBackend:
             record_matlab_boundary_phase(
                 boundary_trace,
                 phase_name="mat_output_load",
-                duration_ms=round((time.perf_counter() - mat_output_load_started) * 1000.0, 3),
+                duration_ms=round(
+                    (time.perf_counter() - mat_output_load_started) * 1000.0, 3
+                ),
                 details={"flow_shape": [int(value) for value in flow_3d.shape]},
             )
 
         finalized_boundary_trace = finalize_matlab_boundary_trace(
             boundary_trace,
             session=self._session_lifecycle,
-            engine_reused_this_call=bool(engine_acquire.get("engine_reused_this_call", False)),
+            engine_reused_this_call=bool(
+                engine_acquire.get("engine_reused_this_call", False)
+            ),
         )
 
         return {
@@ -993,7 +1133,9 @@ class MATLABRegistrationBackend:
                 "mode": "experimental_local_kernel_swap",
                 "runtime": {
                     "runtime_path": str(self.runtime_dir),
-                    "runtime_manifest": str(self.runtime_dir / MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME),
+                    "runtime_manifest": str(
+                        self.runtime_dir / MATLAB_REGISTRATION_RUNTIME_MANIFEST_NAME
+                    ),
                     "entrypoint": self.local_entrypoint,
                 },
                 "request": request_payload,
@@ -1005,7 +1147,9 @@ class MATLABRegistrationBackend:
                     "mean_abs_displacement": float(np.abs(flow_3d).mean()),
                 },
                 "boundary_instrumentation": finalized_boundary_trace,
-                "session_lifecycle": snapshot_matlab_session_lifecycle(self._session_lifecycle),
+                "session_lifecycle": snapshot_matlab_session_lifecycle(
+                    self._session_lifecycle
+                ),
                 "session_lifecycle_summary": self._session_lifecycle_summary,
             },
         }

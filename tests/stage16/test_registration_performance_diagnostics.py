@@ -8,7 +8,6 @@ from typing import Any, cast
 import numpy as np
 import pytest
 import SimpleITK as sitk
-import xarray as xr
 from numpy.typing import NDArray
 
 from pystar._registration_performance import (
@@ -23,7 +22,11 @@ from pystar._registration_performance import (
     timing_record,
     validate_registration_performance_payload,
 )
-from pystar.io import get_flow_3d_sidecar_filename, get_fov_output_structure, load_transform_manifest
+from pystar.io import (
+    get_flow_3d_sidecar_filename,
+    get_fov_output_structure,
+    load_transform_manifest,
+)
 from pystar.registration import (
     RegistrationEngine,
     _compute_warped_mip_3d_bounded,
@@ -35,7 +38,6 @@ from pystar.registration import (
     register_local_demons_3d,
 )
 from pystar.tiling import build_yx_tile_layout, extract_tile, stitch_tiles
-
 
 FOV_ID = 5
 FloatArray = NDArray[np.float32]
@@ -104,14 +106,24 @@ def _matlab_internal_metadata(
         "steps": steps
         if steps is not None
         else [
-            {"name": "new_LoadMultipageTiff", "duration_ms": 10.0, "details": {"input_count": 2}},
+            {
+                "name": "new_LoadMultipageTiff",
+                "duration_ms": 10.0,
+                "details": {"input_count": 2},
+            },
             {"name": "imregdemons", "duration_ms": 80.0, "details": {"iterations": 50}},
-            {"name": "save_local_flow_mat", "duration_ms": 5.0, "details": {"format": "mat_v7"}},
+            {
+                "name": "save_local_flow_mat",
+                "duration_ms": 5.0,
+                "details": {"format": "mat_v7"},
+            },
         ],
     }
 
 
-def _worker_lifecycle(*, tile_index: int, worker_process_pid: int, total_tile_wall_ms: float) -> dict[str, Any]:
+def _worker_lifecycle(
+    *, tile_index: int, worker_process_pid: int, total_tile_wall_ms: float
+) -> dict[str, Any]:
     return {
         "worker_process_pid": worker_process_pid,
         "tile_index": tile_index,
@@ -161,10 +173,26 @@ def test_bounded_final_qc_warp_mip_matches_full_volume_oracle() -> None:
 @pytest.mark.parametrize(
     ("image", "flow", "match"),
     [
-        (np.zeros((4, 4), dtype=np.float32), np.zeros((3, 2, 4, 4), dtype=np.float32), "expected 3D image"),
-        (np.zeros((2, 4, 4), dtype=np.float32), np.zeros((2, 4, 4), dtype=np.float32), "expected flow_3d shape"),
-        (np.zeros((2, 4, 4), dtype=np.float32), np.zeros((2, 2, 4, 4), dtype=np.float32), "first dimension"),
-        (np.zeros((2, 4, 4), dtype=np.float32), np.zeros((3, 3, 4, 4), dtype=np.float32), "shape mismatch"),
+        (
+            np.zeros((4, 4), dtype=np.float32),
+            np.zeros((3, 2, 4, 4), dtype=np.float32),
+            "expected 3D image",
+        ),
+        (
+            np.zeros((2, 4, 4), dtype=np.float32),
+            np.zeros((2, 4, 4), dtype=np.float32),
+            "expected flow_3d shape",
+        ),
+        (
+            np.zeros((2, 4, 4), dtype=np.float32),
+            np.zeros((2, 2, 4, 4), dtype=np.float32),
+            "first dimension",
+        ),
+        (
+            np.zeros((2, 4, 4), dtype=np.float32),
+            np.zeros((3, 3, 4, 4), dtype=np.float32),
+            "shape mismatch",
+        ),
     ],
 )
 def test_bounded_final_qc_warp_mip_rejects_invalid_shapes(
@@ -184,8 +212,12 @@ def test_bounded_final_qc_warp_mip_rejects_invalid_slab_depth() -> None:
         _ = _compute_warped_mip_3d_bounded(image, flow, z_slab_depth=0)
 
 
-def test_bounded_mean_abs_displacement_matches_dense_mean_without_full_abs_owner() -> None:
-    flow = np.linspace(-5.0, 5.0, num=3 * 5 * 4 * 3, dtype=np.float32).reshape((3, 5, 4, 3))
+def test_bounded_mean_abs_displacement_matches_dense_mean_without_full_abs_owner() -> (
+    None
+):
+    flow = np.linspace(-5.0, 5.0, num=3 * 5 * 4 * 3, dtype=np.float32).reshape(
+        (3, 5, 4, 3)
+    )
 
     expected = float(np.abs(flow).mean())
     observed = _mean_abs_displacement_bounded(flow, z_slab_depth=2)
@@ -200,7 +232,9 @@ def test_bounded_mean_abs_displacement_rejects_invalid_slab_depth() -> None:
         _ = _mean_abs_displacement_bounded(flow, z_slab_depth=0)
 
 
-def test_materialize_sitk_displacement_field_zyx_preserves_dtype_and_owns_canonical_layout() -> None:
+def test_materialize_sitk_displacement_field_zyx_preserves_dtype_and_owns_layout() -> (
+    None
+):
     field = np.zeros((2, 3, 4, 3), dtype=np.float64)
     field[..., 0] = np.arange(2 * 3 * 4, dtype=np.float64).reshape((2, 3, 4))
     field[..., 1] = field[..., 0] + 100.0
@@ -341,9 +375,19 @@ def _install_fake_simpleitk_demons(
             field[..., 2] = 3.0
             return FakeImage(field)
 
-    monkeypatch.setattr(registration_module.sitk, "GetImageFromArray", lambda array, *args, **kwargs: FakeImage(array))
-    monkeypatch.setattr(registration_module.sitk, "GetArrayViewFromImage", lambda image: image.array)
-    monkeypatch.setattr(registration_module.sitk, "DemonsRegistrationFilter", FakeDemonsRegistrationFilter)
+    monkeypatch.setattr(
+        registration_module.sitk,
+        "GetImageFromArray",
+        lambda array, *args, **kwargs: FakeImage(array),
+    )
+    monkeypatch.setattr(
+        registration_module.sitk, "GetArrayViewFromImage", lambda image: image.array
+    )
+    monkeypatch.setattr(
+        registration_module.sitk,
+        "DemonsRegistrationFilter",
+        FakeDemonsRegistrationFilter,
+    )
 
 
 def test_native_demons_preserves_float64_sitk_output_during_registration(
@@ -362,7 +406,9 @@ def test_native_demons_preserves_float64_sitk_output_during_registration(
     np.testing.assert_array_equal(flow[0], np.full((2, 3, 4), 3.0, dtype=np.float64))
 
 
-def test_native_demons_pre_peak_profile_is_default_off(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_native_demons_pre_peak_profile_is_default_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import pystar.registration as registration_module
 
     monkeypatch.delenv("PYSTAR_PRE_PEAK_NATIVE_PROVIDER_PROFILE", raising=False)
@@ -370,7 +416,9 @@ def test_native_demons_pre_peak_profile_is_default_off(monkeypatch: pytest.Monke
     monkeypatch.setattr(
         registration_module,
         "sample_process_memory",
-        lambda: pytest.fail("default native demons path must not sample profiling memory"),
+        lambda: pytest.fail(
+            "default native demons path must not sample profiling memory"
+        ),
     )
     profile_sink: list[dict[str, Any]] = []
 
@@ -404,13 +452,17 @@ def test_native_demons_pre_peak_profile_records_conversion_execute_and_materiali
             {"source": "procfs", "rss_bytes": 2100, "available_memory_bytes": 7900},
         ]
     )
-    monkeypatch.setattr(registration_module, "sample_process_memory", lambda: next(memory_samples))
+    monkeypatch.setattr(
+        registration_module, "sample_process_memory", lambda: next(memory_samples)
+    )
     profile_sink: list[dict[str, Any]] = []
 
     flow = register_local_demons_3d(
         np.zeros((2, 3, 4), dtype=np.float32),
         np.ones((2, 3, 4), dtype=np.float32),
-        SimpleNamespace(num_iter=7, smoothing_sigma=0.25, profile_pre_peak_native_provider=True),
+        SimpleNamespace(
+            num_iter=7, smoothing_sigma=0.25, profile_pre_peak_native_provider=True
+        ),
         profile_sink=profile_sink,
     )
 
@@ -455,28 +507,49 @@ def test_malformed_pre_peak_native_provider_profile_fails_payload_validation() -
             "memory_telemetry": [
                 memory_delta_diagnostics(
                     "simpleitk_input_conversion",
-                    {"source": "procfs", "rss_bytes": 1000, "available_memory_bytes": 9000},
-                    {"source": "procfs", "rss_bytes": 1200, "available_memory_bytes": 8800},
+                    {
+                        "source": "procfs",
+                        "rss_bytes": 1000,
+                        "available_memory_bytes": 9000,
+                    },
+                    {
+                        "source": "procfs",
+                        "rss_bytes": 1200,
+                        "available_memory_bytes": 8800,
+                    },
                 )
             ],
         },
     )
     payload = recorder.build_payload()
     malformed = cast(dict[str, Any], dict(payload))
-    malformed["rounds"] = [dict(round_entry) for round_entry in cast(list[dict[str, Any]], payload["rounds"])]
-    local_registration = dict(cast(dict[str, Any], malformed["rounds"][0]["local_registration"]))
-    profile = dict(cast(dict[str, Any], local_registration["pre_peak_native_provider_profile"]))
+    malformed["rounds"] = [
+        dict(round_entry)
+        for round_entry in cast(list[dict[str, Any]], payload["rounds"])
+    ]
+    local_registration = dict(
+        cast(dict[str, Any], malformed["rounds"][0]["local_registration"])
+    )
+    profile = dict(
+        cast(dict[str, Any], local_registration["pre_peak_native_provider_profile"])
+    )
     profile["phase_timings_ms"] = {"different_phase": 1.0}
     local_registration["pre_peak_native_provider_profile"] = profile
     malformed["rounds"][0]["local_registration"] = local_registration
 
-    with pytest.raises(ValueError, match="pre_peak_native_provider_profile.*phase_timings_ms"):
+    with pytest.raises(
+        ValueError, match="pre_peak_native_provider_profile.*phase_timings_ms"
+    ):
         validate_registration_performance_payload(malformed, expected_fov_id=FOV_ID)
 
 
-def test_native_style_registration_diagnostics_round_trip_and_manifest_timings(tmp_path: Path) -> None:
+def test_native_style_registration_diagnostics_round_trip_and_manifest_timings(
+    tmp_path: Path,
+) -> None:
     recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers())
-    recorder.record_fov_setup_timing("reference_clean_volume_load", 1.0, details={"round_id": 1})
+    recorder.record_fov_setup_timing(
+        "reference_clean_volume_load", 1.0, details={"round_id": 1}
+    )
     recorder.record_fov_setup_timing("reference_scope_crop", 2.0)
     recorder.record_fov_setup_timing("reference_mip_creation", 3.0)
 
@@ -506,11 +579,21 @@ def test_native_style_registration_diagnostics_round_trip_and_manifest_timings(t
             "scope_coverage_mode": "full_fov",
             "scope_region_origin_zyx": [0, 0, 0],
             "scope_region_shape_zyx": [2, 4, 5],
-            "reference_volume": array_diagnostics_descriptor(ref_volume, role="reference_scope_3d"),
-            "moving_volume": array_diagnostics_descriptor(mov_volume, role="moving_scope_3d"),
-            "moving_shifted_volume": array_diagnostics_descriptor(mov_volume, role="moving_shifted_scope_3d"),
-            "expected_local_flow": array_shape_diagnostics_descriptor((3, 2, 4, 5), role="expected_flow_3d"),
-            "expected_flow_3d": array_shape_diagnostics_descriptor((3, 2, 4, 5), role="expected_flow_3d"),
+            "reference_volume": array_diagnostics_descriptor(
+                ref_volume, role="reference_scope_3d"
+            ),
+            "moving_volume": array_diagnostics_descriptor(
+                mov_volume, role="moving_scope_3d"
+            ),
+            "moving_shifted_volume": array_diagnostics_descriptor(
+                mov_volume, role="moving_shifted_scope_3d"
+            ),
+            "expected_local_flow": array_shape_diagnostics_descriptor(
+                (3, 2, 4, 5), role="expected_flow_3d"
+            ),
+            "expected_flow_3d": array_shape_diagnostics_descriptor(
+                (3, 2, 4, 5), role="expected_flow_3d"
+            ),
             "flow_3d_persisted": False,
             "flow_3d_sidecar_path": None,
             "flow_3d_sidecar_size_bytes": None,
@@ -556,7 +639,9 @@ def test_native_style_registration_diagnostics_round_trip_and_manifest_timings(t
     output_path = recorder.write(tmp_path, source_stage_elapsed_wall_ms=100.0)
 
     assert output_path == get_registration_performance_path(tmp_path, FOV_ID)
-    payload = load_registration_performance_diagnostics(output_path, expected_fov_id=FOV_ID)
+    payload = load_registration_performance_diagnostics(
+        output_path, expected_fov_id=FOV_ID
+    )
     assert payload["schema_name"] == REGISTRATION_PERFORMANCE_SCHEMA_NAME
     assert payload["schema_version"] == REGISTRATION_PERFORMANCE_SCHEMA_VERSION
     assert payload["stage_id"] == "registration"
@@ -564,20 +649,39 @@ def test_native_style_registration_diagnostics_round_trip_and_manifest_timings(t
     assert payload["summary"]["moving_round_count"] == 1
     assert payload["summary"]["registration_work_plan_status"] == "present"
     assert payload["summary"]["registration_work_plan_count"] == 1
-    assert payload["summary"]["registration_local_execution_mode_counts"] == {"full_volume_native_demons_3d": 1}
-    assert payload["summary"]["registration_reference_volume_total_nbytes"] == ref_volume.nbytes
-    assert payload["summary"]["registration_moving_volume_total_nbytes"] == mov_volume.nbytes
-    assert payload["summary"]["registration_expected_flow_total_nbytes"] == 3 * ref_volume.nbytes
+    assert payload["summary"]["registration_local_execution_mode_counts"] == {
+        "full_volume_native_demons_3d": 1
+    }
+    assert (
+        payload["summary"]["registration_reference_volume_total_nbytes"]
+        == ref_volume.nbytes
+    )
+    assert (
+        payload["summary"]["registration_moving_volume_total_nbytes"]
+        == mov_volume.nbytes
+    )
+    assert (
+        payload["summary"]["registration_expected_flow_total_nbytes"]
+        == 3 * ref_volume.nbytes
+    )
     lifecycle = payload["summary"]["native_demons_flow_lifecycle"]
     assert lifecycle["status"] == "present"
     assert lifecycle["round_count"] == 1
     assert lifecycle["execution_mode_counts"] == {"full_volume_native_demons_3d": 1}
-    assert lifecycle["array_owner_total_nbytes"]["moving_shifted_volume"] == mov_volume.nbytes
-    assert lifecycle["memory_telemetry"]["phase_ids"] == ["native_demons_registration_compute"]
+    assert (
+        lifecycle["array_owner_total_nbytes"]["moving_shifted_volume"]
+        == mov_volume.nbytes
+    )
+    assert lifecycle["memory_telemetry"]["phase_ids"] == [
+        "native_demons_registration_compute"
+    ]
     assert payload["summary"]["registration_memory_telemetry_status"] == "present"
     assert payload["summary"]["registration_memory_telemetry_sample_count"] == 1
     assert payload["summary"]["registration_rss_delta_max_bytes"] == 256
-    assert payload["rounds"][1]["work_plan"]["reference_volume"]["nbytes"] == ref_volume.nbytes
+    assert (
+        payload["rounds"][1]["work_plan"]["reference_volume"]["nbytes"]
+        == ref_volume.nbytes
+    )
     assert payload["rounds"][1]["memory_telemetry"][0]["rss_delta_bytes"] == 256
     assert payload["summary"]["matlab_boundary_call_count"] == 0
     assert payload["manifest"]["save_transform_manifest"]["elapsed_wall_ms"] == 11.0
@@ -589,7 +693,9 @@ def test_native_style_registration_diagnostics_round_trip_and_manifest_timings(t
     assert "save_transform_manifest" not in payload["rounds"][1]
 
 
-def test_register_fov_returns_lazy_sidecar_manifest_and_records_lazy_reload(tmp_path: Path) -> None:
+def test_register_fov_returns_lazy_sidecar_manifest_and_records_lazy_reload(
+    tmp_path: Path,
+) -> None:
     field_semantics = SimpleNamespace(
         as_dict=lambda: {
             "representation": "residual",
@@ -613,15 +719,25 @@ def test_register_fov_returns_lazy_sidecar_manifest_and_records_lazy_reload(tmp_
         registration_provider_mode=lambda: "native_only",
         qc_images_enabled=lambda: False,
     )
-    cfg = cast(Any, SimpleNamespace(pipeline=pipeline))
+    cfg = cast(
+        Any,
+        SimpleNamespace(
+            pipeline=pipeline,
+            dataset=SimpleNamespace(round_structure={1: [0], 2: [0]}),
+        ),
+    )
     engine = RegistrationEngine(cfg)
 
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
 
-    def fake_load_volume(self: RegistrationEngine, fov_id: int, round_id: int) -> FloatArray:
+    def fake_load_volume(
+        self: RegistrationEngine, fov_id: int, round_id: int
+    ) -> FloatArray:
         return np.full((2, 4, 4), float(round_id), dtype=np.float32)
 
-    def fake_register_round(self: RegistrationEngine, **kwargs: Any) -> tuple[dict[str, Any], FloatArray, dict[str, Any]]:
+    def fake_register_round(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[dict[str, Any], FloatArray, dict[str, Any]]:
         return (
             {
                 "global_shift_3d": np.asarray([0.0, 0.0, 0.0], dtype=np.float32),
@@ -642,13 +758,7 @@ def test_register_fov_returns_lazy_sidecar_manifest_and_records_lazy_reload(tmp_
     engine._register_round = MethodType(fake_register_round, engine)  # type: ignore[method-assign]
     engine._build_provenance = MethodType(no_provenance, engine)  # type: ignore[method-assign]
 
-    data = xr.DataArray(
-        np.zeros((2,), dtype=np.float32),
-        dims=("round",),
-        coords={"round": [1, 2]},
-    )
-
-    returned_manifest = engine.register_fov(data, FOV_ID)
+    returned_manifest = engine.register_fov(FOV_ID)
     round_two = cast(dict[str, Any], returned_manifest[2])
     returned_flow = cast(dict[str, Any], round_two["flow_3d"])
 
@@ -667,7 +777,9 @@ def test_register_fov_returns_lazy_sidecar_manifest_and_records_lazy_reload(tmp_
     np.testing.assert_array_equal(cast(FloatArray, default_flow), flow_3d)
 
     diagnostics_path = get_registration_performance_path(tmp_path, FOV_ID)
-    payload = load_registration_performance_diagnostics(diagnostics_path, expected_fov_id=FOV_ID)
+    payload = load_registration_performance_diagnostics(
+        diagnostics_path, expected_fov_id=FOV_ID
+    )
     assert payload["manifest"]["load_transform_manifest"]["details"] == {
         "load_provenance": False,
         "hydrate_flow_3d": False,
@@ -675,7 +787,9 @@ def test_register_fov_returns_lazy_sidecar_manifest_and_records_lazy_reload(tmp_
 
 
 def test_matlab_boundary_instrumentation_is_aggregated_without_matlab() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_global_registration(
         2,
@@ -684,7 +798,11 @@ def test_matlab_boundary_instrumentation_is_aggregated_without_matlab() -> None:
         method="phase_corr_3d",
         global_shift_3d=[1.0, 2.0, 3.0],
         global_corr=0.9,
-        backend_metadata={"boundary_instrumentation": _boundary_trace(stage_name="matlab_registration_global", matlab_call_ms=40.0)},
+        backend_metadata={
+            "boundary_instrumentation": _boundary_trace(
+                stage_name="matlab_registration_global", matlab_call_ms=40.0
+            )
+        },
     )
     recorder.record_local_registration(
         2,
@@ -713,7 +831,10 @@ def test_matlab_boundary_instrumentation_is_aggregated_without_matlab() -> None:
     assert summary["matlab_local_boundary_call_count"] == 1
     assert summary["matlab_boundary_call_count"] == 2
     assert summary["matlab_boundary_seam_cost_totals_ms"]["matlab_call_ms"] == 100.0
-    assert summary["matlab_boundary_seam_cost_totals_ms"]["runtime_file_validation_ms"] == 4.0
+    assert (
+        summary["matlab_boundary_seam_cost_totals_ms"]["runtime_file_validation_ms"]
+        == 4.0
+    )
     assert summary["matlab_boundary_summary"]["call_count"] == 2
     assert summary["matlab_boundary_summary"]["engine_reused_calls"] == 1
     local_record = payload["rounds"][0]["local_registration"]
@@ -722,7 +843,9 @@ def test_matlab_boundary_instrumentation_is_aggregated_without_matlab() -> None:
 
 
 def test_global_matlab_steps_do_not_create_local_internal_timing() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_local_registration(
         2,
@@ -736,7 +859,9 @@ def test_global_matlab_steps_do_not_create_local_internal_timing() -> None:
                 "round_id": 2,
                 "reference_round": 1,
                 "total_duration_ms": 30.0,
-                "steps": [{"name": "pystar_phasecorr_global_shift", "duration_ms": 25.0}],
+                "steps": [
+                    {"name": "pystar_phasecorr_global_shift", "duration_ms": 25.0}
+                ],
             },
             "local_flow": {
                 "boundary_instrumentation": _boundary_trace(
@@ -753,8 +878,12 @@ def test_global_matlab_steps_do_not_create_local_internal_timing() -> None:
     assert payload["summary"]["matlab_internal_timing_status"] == "absent"
 
 
-def test_tiled_matlab_local_diagnostics_preserve_tile_identity_and_boundary_mapping() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+def test_tiled_matlab_local_diagnostics_preserve_tile_identity_and_boundary_mapping() -> (
+    None
+):
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_tiled_local_tile(
         2,
@@ -773,7 +902,9 @@ def test_tiled_matlab_local_diagnostics_preserve_tile_identity_and_boundary_mapp
         extraction_elapsed_wall_ms=5.0,
         backend_call_elapsed_wall_ms=40.0,
         flow_validation_elapsed_wall_ms=5.0,
-        boundary_instrumentation=_boundary_trace(stage_name="matlab_registration_local", matlab_call_ms=35.0),
+        boundary_instrumentation=_boundary_trace(
+            stage_name="matlab_registration_local", matlab_call_ms=35.0
+        ),
         session_lifecycle=_session_lifecycle(),
         session_lifecycle_summary=_session_lifecycle_summary(),
         normalized_result={"flow_3d_shape": [3, 4, 30, 40], "flow_3d_dtype": "float32"},
@@ -793,13 +924,17 @@ def test_tiled_matlab_local_diagnostics_preserve_tile_identity_and_boundary_mapp
     assert tile["timings"]["backend_call"]["elapsed_wall_ms"] == 40.0
     assert tile["boundary_instrumentation"]["call_scope"]["round_id"] == 2
     assert tile["session_lifecycle"]["session_id"] == "session-1"
-    assert tile["session_lifecycle_summary"]["aggregate_counts"]["engine_reuse_count"] == 2
+    assert (
+        tile["session_lifecycle_summary"]["aggregate_counts"]["engine_reuse_count"] == 2
+    )
     assert payload["summary"]["tile_count"] == 1
     assert payload["summary"]["matlab_local_boundary_call_count"] == 1
     assert payload["summary"]["slowest_tiles"][0]["tile_index"] == 3
 
 
-def test_tiled_native_local_diagnostics_preserve_array_descriptors_without_matlab_boundary() -> None:
+def test_tiled_native_local_diagnostics_preserve_array_descriptors_without_matlab_boundary() -> (
+    None
+):
     recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers())
     recorder.start_round(2, is_reference_round=False)
     recorder.record_tiled_local_tile(
@@ -858,7 +993,9 @@ def test_tiled_native_local_diagnostics_preserve_array_descriptors_without_matla
     assert payload["summary"]["slowest_tiles"][0]["tile_index"] == 1
 
 
-def test_native_tiled_demons_runtime_records_per_tile_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_native_tiled_demons_runtime_records_per_tile_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import pystar.registration as registration_module
 
     ref = np.arange(2 * 4 * 4, dtype=np.float32).reshape((2, 4, 4))
@@ -872,11 +1009,15 @@ def test_native_tiled_demons_runtime_records_per_tile_diagnostics(monkeypatch: p
     recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers())
     recorder.start_round(2, is_reference_round=False)
 
-    def fake_native_demons(ref_tile: FloatArray, mov_tile: FloatArray, config_obj: object) -> FloatArray:
+    def fake_native_demons(
+        ref_tile: FloatArray, mov_tile: FloatArray, config_obj: object
+    ) -> FloatArray:
         del mov_tile, config_obj
         return np.full((3, *ref_tile.shape), float(ref_tile.mean()), dtype=np.float32)
 
-    monkeypatch.setattr(registration_module, "register_local_demons_3d", fake_native_demons)
+    monkeypatch.setattr(
+        registration_module, "register_local_demons_3d", fake_native_demons
+    )
 
     stitched, summary = _run_tiled_native_demons_registration(
         ref,
@@ -890,11 +1031,15 @@ def test_native_tiled_demons_runtime_records_per_tile_diagnostics(monkeypatch: p
 
     expected_tiles = []
     for tile in layout.tiles:
-        expected_tile_value = float(np.asarray(extract_tile(ref, tile), dtype=np.float32).mean())
+        expected_tile_value = float(
+            np.asarray(extract_tile(ref, tile), dtype=np.float32).mean()
+        )
         expected_tiles.append(
             (
                 tile,
-                np.full((3, *tile.region_shape_zyx), expected_tile_value, dtype=np.float32),
+                np.full(
+                    (3, *tile.region_shape_zyx), expected_tile_value, dtype=np.float32
+                ),
             )
         )
     expected = stitch_tiles(expected_tiles, full_shape_zyx=(2, 4, 4))
@@ -913,24 +1058,35 @@ def test_native_tiled_demons_runtime_records_per_tile_diagnostics(monkeypatch: p
     assert first_tile["normalized_result"]["method"] == "demons_3d"
     assert first_tile["normalized_result"]["flow_3d_shape"] == [3, 2, 2, 2]
     assert first_tile["normalized_result"]["flow_3d_dtype"] == "float32"
-    assert first_tile["normalized_result"]["flow_3d_descriptor"]["role"] == "native_tiled_flow_3d"
+    assert (
+        first_tile["normalized_result"]["flow_3d_descriptor"]["role"]
+        == "native_tiled_flow_3d"
+    )
     assert first_tile["normalized_result"]["flow_3d_nbytes"] == 3 * 2 * 2 * 2 * 4
-    expected_first_mean = float(np.asarray(extract_tile(ref, layout.tiles[0]), dtype=np.float32).mean())
-    assert first_tile["normalized_result"]["mean_abs_displacement"] == pytest.approx(expected_first_mean)
+    expected_first_mean = float(
+        np.asarray(extract_tile(ref, layout.tiles[0]), dtype=np.float32).mean()
+    )
+    assert first_tile["normalized_result"]["mean_abs_displacement"] == pytest.approx(
+        expected_first_mean
+    )
     assert payload["summary"]["tile_count"] == 4
     assert payload["summary"]["nested_phase_totals_ms"]["tiled_local_stitch"] >= 0.0
     assert payload["summary"]["matlab_local_boundary_call_count"] == 0
     assert payload["summary"]["slowest_tiles"][0]["tile_index"] in {1, 2, 3, 4}
 
 
-def test_native_demons_work_plan_records_shifted_volume_descriptor(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_native_demons_work_plan_records_shifted_volume_descriptor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import pystar.registration as registration_module
 
     registration_cfg = SimpleNamespace(
         demons_3d=SimpleNamespace(use_tiling=False),
         guards=SimpleNamespace(reject_if_correlation_worse=True),
     )
-    cfg = cast(Any, SimpleNamespace(pipeline=SimpleNamespace(registration=registration_cfg)))
+    cfg = cast(
+        Any, SimpleNamespace(pipeline=SimpleNamespace(registration=registration_cfg))
+    )
     engine = RegistrationEngine(cfg)
     recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers())
     engine._registration_diagnostics = recorder
@@ -964,21 +1120,33 @@ def test_native_demons_work_plan_records_shifted_volume_descriptor(monkeypatch: 
             "scope_coverage_mode": "full_fov",
             "scope_region_origin_zyx": [0, 0, 0],
             "scope_region_shape_zyx": [2, 4, 4],
-            "reference_volume": array_diagnostics_descriptor(ref_volume, role="reference_scope_3d"),
-            "moving_volume": array_diagnostics_descriptor(mov_volume, role="moving_scope_3d"),
-            "expected_local_flow": array_shape_diagnostics_descriptor((3, 2, 4, 4), role="expected_flow_3d"),
-            "expected_flow_3d": array_shape_diagnostics_descriptor((3, 2, 4, 4), role="expected_flow_3d"),
+            "reference_volume": array_diagnostics_descriptor(
+                ref_volume, role="reference_scope_3d"
+            ),
+            "moving_volume": array_diagnostics_descriptor(
+                mov_volume, role="moving_scope_3d"
+            ),
+            "expected_local_flow": array_shape_diagnostics_descriptor(
+                (3, 2, 4, 4), role="expected_flow_3d"
+            ),
+            "expected_flow_3d": array_shape_diagnostics_descriptor(
+                (3, 2, 4, 4), role="expected_flow_3d"
+            ),
             "flow_3d_persisted": False,
             "flow_3d_sidecar_path": None,
             "flow_3d_sidecar_size_bytes": None,
         },
     )
 
-    def fake_native_demons(ref_tile: FloatArray, mov_tile: FloatArray, config_obj: object) -> FloatArray:
+    def fake_native_demons(
+        ref_tile: FloatArray, mov_tile: FloatArray, config_obj: object
+    ) -> FloatArray:
         del ref_tile, mov_tile, config_obj
         return np.zeros((3, 2, 4, 4), dtype=np.float32)
 
-    monkeypatch.setattr(registration_module, "register_local_demons_3d", fake_native_demons)
+    monkeypatch.setattr(
+        registration_module, "register_local_demons_3d", fake_native_demons
+    )
     context = engine._build_local_registration_context(
         fov_id=FOV_ID,
         round_id=2,
@@ -1004,7 +1172,9 @@ def test_native_demons_work_plan_records_shifted_volume_descriptor(monkeypatch: 
     payload = recorder.build_payload()
     shifted_descriptor = payload["rounds"][0]["work_plan"]["moving_shifted_volume"]
     final_qc_details = payload["rounds"][0]["final_qc"]["details"]
-    memory_phases = [record["phase_id"] for record in payload["rounds"][0]["memory_telemetry"]]
+    memory_phases = [
+        record["phase_id"] for record in payload["rounds"][0]["memory_telemetry"]
+    ]
 
     assert shifted_descriptor == {
         "shape": [2, 4, 4],
@@ -1023,13 +1193,24 @@ def test_native_demons_work_plan_records_shifted_volume_descriptor(monkeypatch: 
     lifecycle = payload["summary"]["native_demons_flow_lifecycle"]
     assert lifecycle["status"] == "present"
     assert lifecycle["round_count"] == 1
-    assert lifecycle["array_owner_total_nbytes"]["moving_shifted_volume"] == mov_volume.nbytes
-    assert lifecycle["array_owner_total_nbytes"]["produced_flow_3d"] == 3 * mov_volume.nbytes
-    assert lifecycle["array_owner_peak_nbytes"]["final_qc_coordinate_working_set"] == 3 * mov_volume.nbytes
+    assert (
+        lifecycle["array_owner_total_nbytes"]["moving_shifted_volume"]
+        == mov_volume.nbytes
+    )
+    assert (
+        lifecycle["array_owner_total_nbytes"]["produced_flow_3d"]
+        == 3 * mov_volume.nbytes
+    )
+    assert (
+        lifecycle["array_owner_peak_nbytes"]["final_qc_coordinate_working_set"]
+        == 3 * mov_volume.nbytes
+    )
     lifecycle_round = lifecycle["rounds"][0]
     assert lifecycle_round["moving_shifted_volume"] == shifted_descriptor
     assert lifecycle_round["produced_flow_3d"]["shape"] == [3, 2, 4, 4]
-    assert lifecycle_round["final_qc_bounded_mip"]["helper_mode"] == "bounded_z_slab_mip"
+    assert (
+        lifecycle_round["final_qc_bounded_mip"]["helper_mode"] == "bounded_z_slab_mip"
+    )
 
 
 def test_matlab_local_demons_records_bounded_final_qc_without_matlab() -> None:
@@ -1037,9 +1218,13 @@ def test_matlab_local_demons_records_bounded_final_qc_without_matlab() -> None:
         demons_3d=SimpleNamespace(use_tiling=False),
         guards=SimpleNamespace(reject_if_correlation_worse=True),
     )
-    cfg = cast(Any, SimpleNamespace(pipeline=SimpleNamespace(registration=registration_cfg)))
+    cfg = cast(
+        Any, SimpleNamespace(pipeline=SimpleNamespace(registration=registration_cfg))
+    )
     engine = RegistrationEngine(cfg)
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     engine._registration_diagnostics = recorder
     recorder.start_round(2, is_reference_round=False)
 
@@ -1071,10 +1256,18 @@ def test_matlab_local_demons_records_bounded_final_qc_without_matlab() -> None:
             "scope_coverage_mode": "full_fov",
             "scope_region_origin_zyx": [0, 0, 0],
             "scope_region_shape_zyx": [2, 4, 4],
-            "reference_volume": array_diagnostics_descriptor(ref_volume, role="reference_scope_3d"),
-            "moving_volume": array_diagnostics_descriptor(mov_volume, role="moving_scope_3d"),
-            "expected_local_flow": array_shape_diagnostics_descriptor((3, 2, 4, 4), role="expected_flow_3d"),
-            "expected_flow_3d": array_shape_diagnostics_descriptor((3, 2, 4, 4), role="expected_flow_3d"),
+            "reference_volume": array_diagnostics_descriptor(
+                ref_volume, role="reference_scope_3d"
+            ),
+            "moving_volume": array_diagnostics_descriptor(
+                mov_volume, role="moving_scope_3d"
+            ),
+            "expected_local_flow": array_shape_diagnostics_descriptor(
+                (3, 2, 4, 4), role="expected_flow_3d"
+            ),
+            "expected_flow_3d": array_shape_diagnostics_descriptor(
+                (3, 2, 4, 4), role="expected_flow_3d"
+            ),
             "flow_3d_persisted": False,
             "flow_3d_sidecar_path": None,
             "flow_3d_sidecar_size_bytes": None,
@@ -1122,7 +1315,9 @@ def test_matlab_local_demons_records_bounded_final_qc_without_matlab() -> None:
 
     payload = recorder.build_payload()
     final_qc_details = payload["rounds"][0]["final_qc"]["details"]
-    memory_phases = [record["phase_id"] for record in payload["rounds"][0]["memory_telemetry"]]
+    memory_phases = [
+        record["phase_id"] for record in payload["rounds"][0]["memory_telemetry"]
+    ]
 
     assert final_qc_details["helper_mode"] == "bounded_z_slab_mip"
     assert final_qc_details["slab_count"] == 1
@@ -1132,7 +1327,9 @@ def test_matlab_local_demons_records_bounded_final_qc_without_matlab() -> None:
     assert "final_qc_bounded_warp_mip" in memory_phases
 
 
-def test_native_tiled_demons_bad_tile_flow_shape_fails_loudly(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_native_tiled_demons_bad_tile_flow_shape_fails_loudly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import pystar.registration as registration_module
 
     ref = np.zeros((2, 4, 4), dtype=np.float32)
@@ -1144,11 +1341,18 @@ def test_native_tiled_demons_bad_tile_flow_shape_fails_loudly(monkeypatch: pytes
         grid_source="stage16_native_fixture",
     )
 
-    def fake_bad_native_demons(ref_tile: FloatArray, mov_tile: FloatArray, config_obj: object) -> FloatArray:
+    def fake_bad_native_demons(
+        ref_tile: FloatArray, mov_tile: FloatArray, config_obj: object
+    ) -> FloatArray:
         del mov_tile, config_obj
-        return np.zeros((3, ref_tile.shape[0], ref_tile.shape[1], ref_tile.shape[2] + 1), dtype=np.float32)
+        return np.zeros(
+            (3, ref_tile.shape[0], ref_tile.shape[1], ref_tile.shape[2] + 1),
+            dtype=np.float32,
+        )
 
-    monkeypatch.setattr(registration_module, "register_local_demons_3d", fake_bad_native_demons)
+    monkeypatch.setattr(
+        registration_module, "register_local_demons_3d", fake_bad_native_demons
+    )
 
     with pytest.raises(
         ValueError,
@@ -1163,9 +1367,13 @@ def test_native_tiled_demons_bad_tile_flow_shape_fails_loudly(monkeypatch: pytes
 
 
 def test_matlab_local_internal_steps_normalize_and_aggregate_without_matlab() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
-    boundary = _boundary_trace(stage_name="matlab_registration_local", matlab_call_ms=106.0)
+    boundary = _boundary_trace(
+        stage_name="matlab_registration_local", matlab_call_ms=106.0
+    )
     recorder.record_local_registration(
         2,
         elapsed_wall_ms=120.0,
@@ -1208,7 +1416,10 @@ def test_matlab_local_internal_steps_normalize_and_aggregate_without_matlab() ->
 
     hot_path = summary["matlab_local_hot_path_profile"]
     assert hot_path["status"] == "present"
-    assert hot_path["source"] == "matlab_metadata.steps + boundary_instrumentation.seam_costs_ms.matlab_call_ms"
+    assert (
+        hot_path["source"]
+        == "matlab_metadata.steps + boundary_instrumentation.seam_costs_ms.matlab_call_ms"
+    )
     assert hot_path["scope"] == "matlab_local_registration"
     assert hot_path["call_count"] == 1
     assert hot_path["boundary_closure_count"] == 1
@@ -1239,7 +1450,9 @@ def test_matlab_local_internal_steps_normalize_and_aggregate_without_matlab() ->
 
 
 def test_tiled_matlab_internal_steps_preserve_dominant_step_and_aggregate() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
 
     tile_identity = {
@@ -1260,7 +1473,9 @@ def test_tiled_matlab_internal_steps_preserve_dominant_step_and_aggregate() -> N
         extraction_elapsed_wall_ms=5.0,
         backend_call_elapsed_wall_ms=140.0,
         flow_validation_elapsed_wall_ms=5.0,
-        boundary_instrumentation=_boundary_trace(stage_name="matlab_registration_local", matlab_call_ms=121.0),
+        boundary_instrumentation=_boundary_trace(
+            stage_name="matlab_registration_local", matlab_call_ms=121.0
+        ),
         normalized_result={"flow_3d_shape": [3, 4, 30, 40], "flow_3d_dtype": "float32"},
         matlab_metadata=_matlab_internal_metadata(total_duration_ms=118.0),
     )
@@ -1284,11 +1499,18 @@ def test_tiled_matlab_internal_steps_preserve_dominant_step_and_aggregate() -> N
     assert summary["slowest_rounds"][0]["matlab_internal_total_duration_ms"] == 118.0
     assert slow_tile["tile_index"] == 3
     assert slow_tile["matlab_internal_total_duration_ms"] == 118.0
-    assert slow_tile["matlab_internal_dominant_step"] == {"name": "imregdemons", "duration_ms": 80.0}
+    assert slow_tile["matlab_internal_dominant_step"] == {
+        "name": "imregdemons",
+        "duration_ms": 80.0,
+    }
 
 
-def test_tiled_process_parallel_worker_lifecycle_persists_and_aggregates_without_matlab() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+def test_tiled_process_parallel_worker_lifecycle_persists_and_aggregates_without_matlab() -> (
+    None
+):
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
 
     for tile_index, worker_pid, total_ms in ((1, 4101, 40.0), (2, 4102, 60.0)):
@@ -1309,8 +1531,13 @@ def test_tiled_process_parallel_worker_lifecycle_persists_and_aggregates_without
             extraction_elapsed_wall_ms=5.0,
             backend_call_elapsed_wall_ms=total_ms - 10.0,
             flow_validation_elapsed_wall_ms=5.0,
-            boundary_instrumentation=_boundary_trace(stage_name="matlab_registration_local", matlab_call_ms=20.0),
-            normalized_result={"flow_3d_shape": [3, 4, 30, 40], "flow_3d_dtype": "float32"},
+            boundary_instrumentation=_boundary_trace(
+                stage_name="matlab_registration_local", matlab_call_ms=20.0
+            ),
+            normalized_result={
+                "flow_3d_shape": [3, 4, 30, 40],
+                "flow_3d_dtype": "float32",
+            },
             worker_lifecycle=_worker_lifecycle(
                 tile_index=tile_index,
                 worker_process_pid=worker_pid,
@@ -1384,7 +1611,9 @@ def test_tiled_process_parallel_worker_lifecycle_persists_and_aggregates_without
     assert summary["tiled_local_worker_lifecycle_status"] == "present"
     assert summary["tiled_local_worker_process_count"] == 2
     assert summary["tiled_local_worker_tile_counts"] == {"4101": 1, "4102": 1}
-    assert summary["tiled_local_worker_overhead_totals_ms"]["total_tile_wall_ms"] == 100.0
+    assert (
+        summary["tiled_local_worker_overhead_totals_ms"]["total_tile_wall_ms"] == 100.0
+    )
     assert summary["tiled_local_worker_overhead_totals_ms"]["matlab_call_ms"] == 40.0
     assert summary["tiled_local_worker_overhead_percentages"]["matlab_call_ms"] == 40.0
     assert summary["tiled_local_slowest_workers"][0]["worker_process_pid"] == 4102
@@ -1392,7 +1621,9 @@ def test_tiled_process_parallel_worker_lifecycle_persists_and_aggregates_without
 
 
 def test_missing_matlab_internal_steps_remain_valid_and_absent() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_local_registration(
         2,
@@ -1403,8 +1634,14 @@ def test_missing_matlab_internal_steps_remain_valid_and_absent() -> None:
         final_corr=0.92,
         backend_metadata={
             "local_flow": {
-                "matlab_metadata": {"round_id": 2, "reference_round": 1, "total_duration_ms": 100.0},
-                "boundary_instrumentation": _boundary_trace(stage_name="matlab_registration_local", matlab_call_ms=60.0),
+                "matlab_metadata": {
+                    "round_id": 2,
+                    "reference_round": 1,
+                    "total_duration_ms": 100.0,
+                },
+                "boundary_instrumentation": _boundary_trace(
+                    stage_name="matlab_registration_local", matlab_call_ms=60.0
+                ),
             }
         },
     )
@@ -1417,11 +1654,15 @@ def test_missing_matlab_internal_steps_remain_valid_and_absent() -> None:
     assert payload["summary"]["matlab_internal_step_totals_ms"] == {}
     assert payload["summary"]["matlab_local_hot_path_profile"]["status"] == "absent"
     assert payload["summary"]["matlab_local_hot_path_profile"]["call_count"] == 0
-    assert payload["summary"]["matlab_local_hot_path_profile"]["hot_path_rankings"] == []
+    assert (
+        payload["summary"]["matlab_local_hot_path_profile"]["hot_path_rankings"] == []
+    )
 
 
 def test_internal_timing_without_boundary_reports_null_closure_delta() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_local_registration(
         2,
@@ -1430,7 +1671,9 @@ def test_internal_timing_without_boundary_reports_null_closure_delta() -> None:
         method="demons_3d",
         status="accepted",
         final_corr=0.92,
-        backend_metadata={"local_flow": {"matlab_metadata": _matlab_internal_metadata()}},
+        backend_metadata={
+            "local_flow": {"matlab_metadata": _matlab_internal_metadata()}
+        },
     )
 
     payload = recorder.build_payload()
@@ -1439,13 +1682,28 @@ def test_internal_timing_without_boundary_reports_null_closure_delta() -> None:
     assert internal["boundary_matlab_call_ms"] is None
     assert internal["boundary_minus_matlab_total_ms"] is None
     assert payload["summary"]["matlab_boundary_minus_internal_total_ms"] is None
-    assert payload["summary"]["matlab_local_hot_path_profile"]["boundary_closure_complete"] is False
-    assert payload["summary"]["matlab_local_hot_path_profile"]["boundary_matlab_call_total_ms"] is None
-    assert payload["summary"]["matlab_local_hot_path_profile"]["boundary_minus_internal_total_ms"] is None
+    assert (
+        payload["summary"]["matlab_local_hot_path_profile"]["boundary_closure_complete"]
+        is False
+    )
+    assert (
+        payload["summary"]["matlab_local_hot_path_profile"][
+            "boundary_matlab_call_total_ms"
+        ]
+        is None
+    )
+    assert (
+        payload["summary"]["matlab_local_hot_path_profile"][
+            "boundary_minus_internal_total_ms"
+        ]
+        is None
+    )
 
 
 def test_stage19_hot_path_profile_is_optional_for_older_diagnostics() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_local_registration(
         2,
@@ -1454,7 +1712,9 @@ def test_stage19_hot_path_profile_is_optional_for_older_diagnostics() -> None:
         method="demons_3d",
         status="accepted",
         final_corr=0.92,
-        backend_metadata={"local_flow": {"matlab_metadata": _matlab_internal_metadata()}},
+        backend_metadata={
+            "local_flow": {"matlab_metadata": _matlab_internal_metadata()}
+        },
     )
     payload = recorder.build_payload()
     legacy_payload = dict(payload)
@@ -1466,7 +1726,9 @@ def test_stage19_hot_path_profile_is_optional_for_older_diagnostics() -> None:
 
 
 def test_malformed_stage19_hot_path_profile_fails_payload_validation() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     payload = recorder.build_payload()
     malformed = dict(payload)
     malformed_summary = dict(malformed["summary"])
@@ -1491,12 +1753,16 @@ def test_malformed_stage19_hot_path_profile_fails_payload_validation() -> None:
     }
     malformed["summary"] = malformed_summary
 
-    with pytest.raises(ValueError, match="matlab_local_hot_path_profile.*step_totals_ms"):
+    with pytest.raises(
+        ValueError, match="matlab_local_hot_path_profile.*step_totals_ms"
+    ):
         validate_registration_performance_payload(malformed, expected_fov_id=FOV_ID)
 
 
 def test_partial_stage19_hot_path_boundary_closure_fails_payload_validation() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     payload = recorder.build_payload()
     malformed = dict(payload)
     malformed_summary = dict(malformed["summary"])
@@ -1538,15 +1804,21 @@ def test_partial_stage19_hot_path_boundary_closure_fails_payload_validation() ->
     }
     malformed["summary"] = malformed_summary
 
-    with pytest.raises(ValueError, match="boundary_matlab_call_total_ms.*closure is incomplete"):
+    with pytest.raises(
+        ValueError, match="boundary_matlab_call_total_ms.*closure is incomplete"
+    ):
         validate_registration_performance_payload(malformed, expected_fov_id=FOV_ID)
 
 
 def test_step_durations_exceeding_total_fail_loudly() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
 
-    with pytest.raises(ValueError, match="unaccounted_duration_ms.*step durations exceed"):
+    with pytest.raises(
+        ValueError, match="unaccounted_duration_ms.*step durations exceed"
+    ):
         recorder.record_local_registration(
             2,
             elapsed_wall_ms=30.0,
@@ -1570,14 +1842,27 @@ def test_step_durations_exceeding_total_fail_loudly() -> None:
     [
         ([{"duration_ms": 1.0}], "name"),
         ([{"name": "imregdemons"}], "duration_ms"),
-        ([{"name": "imregdemons", "duration_ms": -1.0}], "finite and non-negative|non-negative elapsed_wall_ms"),
-        ([{"name": "imregdemons", "duration_ms": float("nan")}], "finite and non-negative"),
-        ([{"name": "imregdemons", "duration_ms": float("inf")}], "finite and non-negative"),
+        (
+            [{"name": "imregdemons", "duration_ms": -1.0}],
+            "finite and non-negative|non-negative elapsed_wall_ms",
+        ),
+        (
+            [{"name": "imregdemons", "duration_ms": float("nan")}],
+            "finite and non-negative",
+        ),
+        (
+            [{"name": "imregdemons", "duration_ms": float("inf")}],
+            "finite and non-negative",
+        ),
         ([{"name": "imregdemons", "duration_ms": 1.0, "details": "bad"}], "details"),
     ],
 )
-def test_malformed_matlab_internal_steps_fail_loudly(steps: list[dict[str, Any]], match: str) -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+def test_malformed_matlab_internal_steps_fail_loudly(
+    steps: list[dict[str, Any]], match: str
+) -> None:
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
 
     with pytest.raises(ValueError, match=match):
@@ -1591,14 +1876,18 @@ def test_malformed_matlab_internal_steps_fail_loudly(steps: list[dict[str, Any]]
             backend_metadata={
                 "local_flow": {
                     "matlab_metadata": _matlab_internal_metadata(steps=steps),
-                    "boundary_instrumentation": _boundary_trace(stage_name="matlab_registration_local", matlab_call_ms=60.0),
+                    "boundary_instrumentation": _boundary_trace(
+                        stage_name="matlab_registration_local", matlab_call_ms=60.0
+                    ),
                 }
             },
         )
 
 
 def test_present_malformed_matlab_internal_block_fails_payload_validation() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     payload = recorder.build_payload()
     malformed = cast(dict[str, Any], dict(payload))
     malformed["rounds"] = [
@@ -1630,7 +1919,9 @@ def test_present_malformed_matlab_internal_block_fails_payload_validation() -> N
 
 
 def test_present_malformed_worker_lifecycle_block_fails_payload_validation() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_tiled_local_tile(
         2,
@@ -1649,7 +1940,9 @@ def test_present_malformed_worker_lifecycle_block_fails_payload_validation() -> 
         extraction_elapsed_wall_ms=5.0,
         backend_call_elapsed_wall_ms=40.0,
         flow_validation_elapsed_wall_ms=5.0,
-        worker_lifecycle=_worker_lifecycle(tile_index=3, worker_process_pid=4103, total_tile_wall_ms=50.0),
+        worker_lifecycle=_worker_lifecycle(
+            tile_index=3, worker_process_pid=4103, total_tile_wall_ms=50.0
+        ),
     )
     payload = recorder.build_payload()
     malformed = cast(dict[str, Any], dict(payload))
@@ -1665,7 +1958,9 @@ def test_present_malformed_worker_lifecycle_block_fails_payload_validation() -> 
 
 
 def test_tiled_local_tile_identity_drift_fails_payload_validation() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_tiled_local_tile(
         2,
@@ -1697,7 +1992,9 @@ def test_tiled_local_tile_identity_drift_fails_payload_validation() -> None:
 
 
 def test_tiled_local_execution_failures_fail_payload_validation() -> None:
-    recorder = RegistrationPerformanceRecorder(fov_id=FOV_ID, providers=_providers("matlab_only"))
+    recorder = RegistrationPerformanceRecorder(
+        fov_id=FOV_ID, providers=_providers("matlab_only")
+    )
     recorder.start_round(2, is_reference_round=False)
     recorder.record_tiled_local_tile(
         2,
@@ -1716,7 +2013,9 @@ def test_tiled_local_execution_failures_fail_payload_validation() -> None:
         extraction_elapsed_wall_ms=5.0,
         backend_call_elapsed_wall_ms=40.0,
         flow_validation_elapsed_wall_ms=5.0,
-        worker_lifecycle=_worker_lifecycle(tile_index=1, worker_process_pid=4101, total_tile_wall_ms=50.0),
+        worker_lifecycle=_worker_lifecycle(
+            tile_index=1, worker_process_pid=4101, total_tile_wall_ms=50.0
+        ),
     )
     recorder.record_tiled_local_summary(
         2,
@@ -1777,7 +2076,9 @@ def test_tiled_local_execution_failures_fail_payload_validation() -> None:
 
 def test_elapsed_timing_validation_rejects_negative_nan_and_infinite_values() -> None:
     for bad_value in (-1.0, float("nan"), float("inf")):
-        with pytest.raises(ValueError, match="finite and non-negative|non-negative elapsed_wall_ms"):
+        with pytest.raises(
+            ValueError, match="finite and non-negative|non-negative elapsed_wall_ms"
+        ):
             _ = timing_record("bad_phase", bad_value)
 
 
@@ -1790,9 +2091,15 @@ def test_malformed_work_plan_and_memory_telemetry_fail_payload_validation() -> N
             "round_id": 2,
             "reference_round": 1,
             "local_execution_mode": "full_volume_native_demons_3d",
-            "reference_volume": array_shape_diagnostics_descriptor((2, 4, 5), role="reference_scope_3d"),
-            "moving_volume": array_shape_diagnostics_descriptor((2, 4, 5), role="moving_scope_3d"),
-            "expected_local_flow": array_shape_diagnostics_descriptor((3, 2, 4, 5), role="expected_flow_3d"),
+            "reference_volume": array_shape_diagnostics_descriptor(
+                (2, 4, 5), role="reference_scope_3d"
+            ),
+            "moving_volume": array_shape_diagnostics_descriptor(
+                (2, 4, 5), role="moving_scope_3d"
+            ),
+            "expected_local_flow": array_shape_diagnostics_descriptor(
+                (3, 2, 4, 5), role="expected_flow_3d"
+            ),
         },
     )
     recorder.record_memory_telemetry(
@@ -1806,35 +2113,57 @@ def test_malformed_work_plan_and_memory_telemetry_fail_payload_validation() -> N
     payload = recorder.build_payload()
 
     malformed_work_plan = cast(dict[str, Any], dict(payload))
-    malformed_work_plan["rounds"] = [dict(round_entry) for round_entry in cast(list[dict[str, Any]], payload["rounds"])]
+    malformed_work_plan["rounds"] = [
+        dict(round_entry)
+        for round_entry in cast(list[dict[str, Any]], payload["rounds"])
+    ]
     bad_plan = dict(cast(dict[str, Any], malformed_work_plan["rounds"][0]["work_plan"]))
     bad_reference_volume = dict(cast(dict[str, Any], bad_plan["reference_volume"]))
     bad_reference_volume["nbytes"] = bad_reference_volume["nbytes"] + 1
     bad_plan["reference_volume"] = bad_reference_volume
     malformed_work_plan["rounds"][0]["work_plan"] = bad_plan
     with pytest.raises(ValueError, match="work_plan.*reference_volume.*nbytes"):
-        validate_registration_performance_payload(malformed_work_plan, expected_fov_id=FOV_ID)
+        validate_registration_performance_payload(
+            malformed_work_plan, expected_fov_id=FOV_ID
+        )
 
     malformed_sidecar_path = cast(dict[str, Any], dict(payload))
     malformed_sidecar_path["rounds"] = [
-        dict(round_entry) for round_entry in cast(list[dict[str, Any]], payload["rounds"])
+        dict(round_entry)
+        for round_entry in cast(list[dict[str, Any]], payload["rounds"])
     ]
-    bad_sidecar_plan = dict(cast(dict[str, Any], malformed_sidecar_path["rounds"][0]["work_plan"]))
+    bad_sidecar_plan = dict(
+        cast(dict[str, Any], malformed_sidecar_path["rounds"][0]["work_plan"])
+    )
     bad_sidecar_plan["flow_3d_sidecar_path"] = 123
     malformed_sidecar_path["rounds"][0]["work_plan"] = bad_sidecar_plan
     with pytest.raises(ValueError, match="work_plan.*flow_3d_sidecar_path"):
-        validate_registration_performance_payload(malformed_sidecar_path, expected_fov_id=FOV_ID)
+        validate_registration_performance_payload(
+            malformed_sidecar_path, expected_fov_id=FOV_ID
+        )
 
     malformed_memory = cast(dict[str, Any], dict(payload))
-    malformed_memory["rounds"] = [dict(round_entry) for round_entry in cast(list[dict[str, Any]], payload["rounds"])]
-    memory_records = [dict(record) for record in cast(list[dict[str, Any]], malformed_memory["rounds"][0]["memory_telemetry"])]
+    malformed_memory["rounds"] = [
+        dict(round_entry)
+        for round_entry in cast(list[dict[str, Any]], payload["rounds"])
+    ]
+    memory_records = [
+        dict(record)
+        for record in cast(
+            list[dict[str, Any]], malformed_memory["rounds"][0]["memory_telemetry"]
+        )
+    ]
     memory_records[0]["rss_delta_bytes"] = 12345
     malformed_memory["rounds"][0]["memory_telemetry"] = memory_records
     with pytest.raises(ValueError, match="memory_telemetry.*rss_delta_bytes"):
-        validate_registration_performance_payload(malformed_memory, expected_fov_id=FOV_ID)
+        validate_registration_performance_payload(
+            malformed_memory, expected_fov_id=FOV_ID
+        )
 
 
-def test_flow_sidecar_persistence_summary_records_descriptor_path_shape_dtype_and_size(tmp_path: Path) -> None:
+def test_flow_sidecar_persistence_summary_records_descriptor_path_shape_dtype_and_size(
+    tmp_path: Path,
+) -> None:
     paths = get_fov_output_structure(tmp_path, FOV_ID)
     sidecar_path = paths["transforms"] / f"transforms_fov_{FOV_ID}_round_2_flow_3d.npy"
     flow = np.zeros((3, 2, 4, 5), dtype=np.float32)
@@ -1858,10 +2187,18 @@ def test_flow_sidecar_persistence_summary_records_descriptor_path_shape_dtype_an
             "local_method": "demons_3d",
             "local_execution_mode": "full_volume_native_demons_3d",
             "selection_reason": "synthetic sidecar test",
-            "reference_volume": array_shape_diagnostics_descriptor((2, 4, 5), role="reference_scope_3d"),
-            "moving_volume": array_shape_diagnostics_descriptor((2, 4, 5), role="moving_scope_3d"),
-            "expected_local_flow": array_shape_diagnostics_descriptor(flow.shape, role="expected_flow_3d"),
-            "expected_flow_3d": array_shape_diagnostics_descriptor(flow.shape, role="expected_flow_3d"),
+            "reference_volume": array_shape_diagnostics_descriptor(
+                (2, 4, 5), role="reference_scope_3d"
+            ),
+            "moving_volume": array_shape_diagnostics_descriptor(
+                (2, 4, 5), role="moving_scope_3d"
+            ),
+            "expected_local_flow": array_shape_diagnostics_descriptor(
+                flow.shape, role="expected_flow_3d"
+            ),
+            "expected_flow_3d": array_shape_diagnostics_descriptor(
+                flow.shape, role="expected_flow_3d"
+            ),
             "flow_3d_persisted": False,
             "flow_3d_sidecar_path": None,
             "flow_3d_sidecar_size_bytes": None,
@@ -1889,16 +2226,25 @@ def test_flow_sidecar_persistence_summary_records_descriptor_path_shape_dtype_an
     assert round_record["details"]["descriptor"]["dtype"] == "float32"
     assert round_record["details"]["in_memory_flow"]["nbytes"] == flow.nbytes
     assert payload["rounds"][0]["work_plan"]["flow_3d_persisted"] is True
-    assert payload["rounds"][0]["work_plan"]["flow_3d_sidecar_path"] == str(sidecar_path)
-    assert payload["rounds"][0]["work_plan"]["flow_3d_sidecar_size_bytes"] == sidecar_path.stat().st_size
-    assert payload["rounds"][0]["work_plan"]["produced_flow_3d"]["nbytes"] == flow.nbytes
+    assert payload["rounds"][0]["work_plan"]["flow_3d_sidecar_path"] == str(
+        sidecar_path
+    )
+    assert (
+        payload["rounds"][0]["work_plan"]["flow_3d_sidecar_size_bytes"]
+        == sidecar_path.stat().st_size
+    )
+    assert (
+        payload["rounds"][0]["work_plan"]["produced_flow_3d"]["nbytes"] == flow.nbytes
+    )
     lifecycle = payload["summary"]["native_demons_flow_lifecycle"]
     assert lifecycle["sidecar_persistence"] == {
         "count": 1,
         "total_bytes": sidecar_path.stat().st_size,
         "total_elapsed_wall_ms": 13.0,
     }
-    assert lifecycle["rounds"][0]["flow_sidecar_persistence"]["path"] == str(sidecar_path)
+    assert lifecycle["rounds"][0]["flow_sidecar_persistence"]["path"] == str(
+        sidecar_path
+    )
 
 
 def test_native_demons_lifecycle_profile_schema_fails_loudly() -> None:
@@ -1915,8 +2261,12 @@ def test_native_demons_lifecycle_profile_schema_fails_loudly() -> None:
             "local_method": "demons_3d",
             "local_execution_mode": "full_volume_native_demons_3d",
             "selection_reason": "synthetic lifecycle validation test",
-            "moving_shifted_volume": array_shape_diagnostics_descriptor((2, 4, 5), role="moving_shifted_scope_3d"),
-            "expected_local_flow": array_shape_diagnostics_descriptor((3, 2, 4, 5), role="expected_flow_3d"),
+            "moving_shifted_volume": array_shape_diagnostics_descriptor(
+                (2, 4, 5), role="moving_shifted_scope_3d"
+            ),
+            "expected_local_flow": array_shape_diagnostics_descriptor(
+                (3, 2, 4, 5), role="expected_flow_3d"
+            ),
             "flow_3d_persisted": False,
             "flow_3d_sidecar_path": None,
             "flow_3d_sidecar_size_bytes": None,
@@ -1924,8 +2274,13 @@ def test_native_demons_lifecycle_profile_schema_fails_loudly() -> None:
     )
     payload = recorder.build_payload()
     malformed = cast(dict[str, Any], dict(payload))
-    malformed_summary = cast(dict[str, Any], dict(cast(dict[str, Any], payload["summary"])))
-    malformed_lifecycle = cast(dict[str, Any], dict(cast(dict[str, Any], malformed_summary["native_demons_flow_lifecycle"])))
+    malformed_summary = cast(
+        dict[str, Any], dict(cast(dict[str, Any], payload["summary"]))
+    )
+    malformed_lifecycle = cast(
+        dict[str, Any],
+        dict(cast(dict[str, Any], malformed_summary["native_demons_flow_lifecycle"])),
+    )
     malformed_lifecycle["round_count"] = malformed_lifecycle["round_count"] + 1
     malformed_summary["native_demons_flow_lifecycle"] = malformed_lifecycle
     malformed["summary"] = malformed_summary
@@ -1934,7 +2289,9 @@ def test_native_demons_lifecycle_profile_schema_fails_loudly() -> None:
         validate_registration_performance_payload(malformed, expected_fov_id=FOV_ID)
 
 
-def test_load_diagnostics_rejects_malformed_schema_and_fov_mismatch(tmp_path: Path) -> None:
+def test_load_diagnostics_rejects_malformed_schema_and_fov_mismatch(
+    tmp_path: Path,
+) -> None:
     path = get_registration_performance_path(tmp_path, FOV_ID)
     payload = {
         "schema_name": REGISTRATION_PERFORMANCE_SCHEMA_NAME,
@@ -1968,11 +2325,17 @@ def test_validate_diagnostics_rejects_missing_required_schema_fields() -> None:
     missing_generated_at = cast(dict[str, Any], dict(payload))
     del missing_generated_at["generated_at_utc"]
     with pytest.raises(ValueError, match="generated_at_utc"):
-        validate_registration_performance_payload(missing_generated_at, expected_fov_id=FOV_ID)
+        validate_registration_performance_payload(
+            missing_generated_at, expected_fov_id=FOV_ID
+        )
 
     missing_summary_field = cast(dict[str, Any], dict(payload))
-    summary = cast(dict[str, Any], dict(cast(dict[str, Any], missing_summary_field["summary"])))
+    summary = cast(
+        dict[str, Any], dict(cast(dict[str, Any], missing_summary_field["summary"]))
+    )
     del summary["phase_totals"]
     missing_summary_field["summary"] = summary
     with pytest.raises(ValueError, match="summary is missing required fields"):
-        validate_registration_performance_payload(missing_summary_field, expected_fov_id=FOV_ID)
+        validate_registration_performance_payload(
+            missing_summary_field, expected_fov_id=FOV_ID
+        )

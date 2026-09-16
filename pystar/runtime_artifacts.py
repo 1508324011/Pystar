@@ -15,7 +15,6 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-
 FLOW_3D_SIDECAR_STORAGE = "round_level_sidecar_npy"
 LEGACY_SCHEMA_VERSION = 0
 RUNTIME_ARTIFACT_SCHEMA_VERSION = 1
@@ -136,7 +135,7 @@ class FieldSemantics:
     extra: dict[Any, Any] = field(default_factory=dict)
 
     @classmethod
-    def unknown(cls, *, recorded_at: str | None = None) -> "FieldSemantics":
+    def unknown(cls, *, recorded_at: str | None = None) -> FieldSemantics:
         return cls(recorded_at=recorded_at)
 
     @classmethod
@@ -146,7 +145,7 @@ class FieldSemantics:
         *,
         field_name: str = "field_semantics",
         recorded_at: str | None = None,
-    ) -> "FieldSemantics":
+    ) -> FieldSemantics:
         if payload is None:
             return cls.unknown(recorded_at=recorded_at)
         if not isinstance(payload, Mapping):
@@ -216,7 +215,7 @@ class ScopeMetadata:
     extra: dict[Any, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_legacy(cls, payload: Any, *, field_name: str = "scope") -> "ScopeMetadata":
+    def from_legacy(cls, payload: Any, *, field_name: str = "scope") -> ScopeMetadata:
         if not isinstance(payload, Mapping):
             raise ValueError(f"{field_name} must be a mapping")
 
@@ -260,6 +259,7 @@ class ScopeMetadata:
             region_shape_zyx,
             full_volume_shape_zyx,
             ("z", "y", "x"),
+            strict=True,
         ):
             if origin + size > full_size:
                 raise ValueError(
@@ -389,7 +389,7 @@ class Flow3DSidecarDescriptor:
     @classmethod
     def from_legacy(
         cls, payload: Any, *, field_name: str = "flow_3d"
-    ) -> "Flow3DSidecarDescriptor":
+    ) -> Flow3DSidecarDescriptor:
         if not isinstance(payload, Mapping):
             raise ValueError(f"{field_name} sidecar descriptor must be a mapping")
 
@@ -473,7 +473,7 @@ class TransformEntry:
         payload: Any,
         *,
         field_name: str | None = None,
-    ) -> "TransformEntry":
+    ) -> TransformEntry:
         name = _field_name(field_name, f"transform round {round_key}")
         if not isinstance(payload, Mapping):
             raise ValueError(f"{name} must be a mapping")
@@ -643,7 +643,7 @@ class ReleaseContract:
         *,
         field_name: str = "release_contract",
         strict: bool = False,
-    ) -> "ReleaseContract":
+    ) -> ReleaseContract:
         if not isinstance(payload, Mapping):
             raise ValueError(f"{field_name} must be a mapping")
         contract = dict(payload)
@@ -728,7 +728,7 @@ class TransformManifest:
         *,
         fov_id: int | None = None,
         validate_release_contract: bool = False,
-    ) -> "TransformManifest":
+    ) -> TransformManifest:
         if not isinstance(payload, Mapping):
             raise ValueError(
                 f"Transform manifest must be a mapping, got {type(payload)}"

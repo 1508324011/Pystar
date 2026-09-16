@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from collections.abc import Callable
 from typing import Any, Protocol, cast
 
 import numpy as np
 import pytest
-import xarray as xr
 from numpy.typing import NDArray
 
 from pystar.infrastructure import ExperimentConfig
@@ -25,7 +24,6 @@ from pystar.io import (
 )
 from pystar.mining import SignalMiner
 from pystar.registration import RegistrationEngine
-
 
 FOV_ID = 7
 FloatArray = NDArray[np.float32]
@@ -189,12 +187,10 @@ def _build_valid_provenance(
     )
     return create_provenance(
         pipeline_version="0.test",
-        environment_hash="env-hash-stage10a",
         stage_outcomes=stage_outcomes,
         release_contract=release_contract,
         config_reference={
             "config_path": "synthetic_stage10a.yaml",
-            "config_hash": "abc123",
             "key_parameters": {
                 "scope_mode": "full_fov",
                 "transform_application_mode": "image_warp",
@@ -207,6 +203,44 @@ def _build_valid_provenance(
         duration_seconds=2.0,
         execution_envelope=build_execution_envelope(cfg),
     )
+
+
+@pytest.mark.parametrize(
+    "missing_field",
+    [
+        "local_acceptance_mode",
+        "final_corr_metric",
+        "final_corr_diagnostic_only",
+        "final_corr_release_gate",
+        "field_semantics_contract",
+    ],
+)
+@pytest.mark.parametrize("operation", ["save", "load"])
+def test_manifest_rejects_missing_provenance_fields_without_backfill(
+    tmp_path: Path,
+    missing_field: str,
+    operation: str,
+) -> None:
+    transforms = _build_transform_bundle(None)
+    provenance = _build_valid_provenance(tmp_path, transforms)
+    path = save_transform_manifest(tmp_path, FOV_ID, transforms, provenance=provenance)
+    contract = cast(dict[str, Any], provenance["release_contract"])
+    target = (
+        contract
+        if missing_field == "field_semantics_contract"
+        else contract["requested_intent"]
+    )
+    del target[missing_field]
+    with pytest.raises(ValueError):
+        if operation == "save":
+            save_transform_manifest(tmp_path, FOV_ID, transforms, provenance=provenance)
+        else:
+            payload = _load_persisted_manifest(path)
+            payload["_contract"] = contract
+            payload["_provenance"] = provenance
+            _rewrite_manifest(path, payload)
+            load_transform_manifest(tmp_path, FOV_ID, load_provenance=True)
+    assert missing_field not in target
 
 
 def _load_persisted_manifest(manifest_path: Path) -> ManifestPayload:
@@ -657,12 +691,10 @@ def test_registration_engine_register_fov_returns_lazy_sidecar_descriptor_after_
 ) -> None:
     flow_3d = np.arange(3 * 2 * 4 * 4, dtype=np.float32).reshape(3, 2, 4, 4)
     cfg = _build_minimal_config(output_dir=tmp_path)
-    setattr(
-        cast(Any, cfg),
-        "dataset",
-        SimpleNamespace(round_structure={1: [0], 2: [0]}, channel_roles={0: "seq"}),
+    cast(Any, cfg).dataset = SimpleNamespace(
+        round_structure={1: [0], 2: [0]}, channel_roles={0: "seq"}
     )
-    setattr(cast(Any, cfg.pipeline), "qc_images_enabled", lambda: False)
+    cast(Any, cfg.pipeline).qc_images_enabled = lambda: False
     engine = RegistrationEngine(cfg)
     clean_volumes = {
         1: np.zeros((2, 4, 4), dtype=np.float32),
@@ -708,11 +740,7 @@ def test_registration_engine_register_fov_returns_lazy_sidecar_descriptor_after_
     monkeypatch.setattr(engine, "_register_round", fake_register_round)
     monkeypatch.setattr(engine, "_build_provenance", fake_build_provenance)
 
-    data = xr.DataArray(
-        np.zeros((2,), dtype=np.float32), coords={"round": [1, 2]}, dims=("round",)
-    )
-
-    returned_manifest = cast(ManifestPayload, engine.register_fov(data, FOV_ID))
+    returned_manifest = cast(ManifestPayload, engine.register_fov(FOV_ID))
     returned_round_two = _round_entry(returned_manifest, 2)
     returned_flow_3d = returned_round_two["flow_3d"]
 

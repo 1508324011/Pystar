@@ -34,7 +34,7 @@ _CANONICAL_STAGE_SPECS: tuple[StageSpec, ...] = (
         stage_id="registration",
         order_index=2,
         display_label="Registration",
-        runner_calls=("ImageLoader.load_fov", "RegistrationEngine.register_fov"),
+        runner_calls=("RegistrationEngine.register_fov",),
     ),
     StageSpec(
         stage_id="spot_finding",
@@ -58,7 +58,9 @@ _CANONICAL_STAGE_SPECS: tuple[StageSpec, ...] = (
 
 _CANONICAL_STAGE_SPEC_BY_ID = {spec.stage_id: spec for spec in _CANONICAL_STAGE_SPECS}
 _CANONICAL_STAGE_IDS = tuple(spec.stage_id for spec in _CANONICAL_STAGE_SPECS)
-_CANONICAL_STAGE_ORDER_BY_ID = {spec.stage_id: spec.order_index for spec in _CANONICAL_STAGE_SPECS}
+_CANONICAL_STAGE_ORDER_BY_ID = {
+    spec.stage_id: spec.order_index for spec in _CANONICAL_STAGE_SPECS
+}
 
 
 def _dedupe_in_order(values: Iterable[str | int]) -> tuple[str | int, ...]:
@@ -78,7 +80,9 @@ def _duplicate_stage_ids(stage_specs: tuple[StageSpec, ...]) -> tuple[str, ...]:
         if spec.stage_id in seen:
             duplicates.append(spec.stage_id)
         seen.add(spec.stage_id)
-    return tuple(value for value in _dedupe_in_order(duplicates) if isinstance(value, str))
+    return tuple(
+        value for value in _dedupe_in_order(duplicates) if isinstance(value, str)
+    )
 
 
 def _duplicate_order_indices(stage_specs: tuple[StageSpec, ...]) -> tuple[int, ...]:
@@ -88,7 +92,9 @@ def _duplicate_order_indices(stage_specs: tuple[StageSpec, ...]) -> tuple[int, .
         if spec.order_index in seen:
             duplicates.append(spec.order_index)
         seen.add(spec.order_index)
-    return tuple(value for value in _dedupe_in_order(duplicates) if isinstance(value, int))
+    return tuple(
+        value for value in _dedupe_in_order(duplicates) if isinstance(value, int)
+    )
 
 
 def get_ordered_stage_specs() -> tuple[StageSpec, ...]:
@@ -118,7 +124,11 @@ def validate_stage_ids(stage_ids: Iterable[str]) -> tuple[str, ...]:
     """Validate an ordered stage-ID sequence against the canonical contract."""
 
     normalized = tuple(stage_ids)
-    unknown_stage_ids = tuple(stage_id for stage_id in normalized if stage_id not in _CANONICAL_STAGE_SPEC_BY_ID)
+    unknown_stage_ids = tuple(
+        stage_id
+        for stage_id in normalized
+        if stage_id not in _CANONICAL_STAGE_SPEC_BY_ID
+    )
     if unknown_stage_ids:
         raise ValueError(
             f"Stage order contract error: unknown stage IDs {list(_dedupe_in_order(unknown_stage_ids))}. Expected canonical stage IDs {list(_CANONICAL_STAGE_IDS)}"
@@ -148,7 +158,9 @@ def validate_stage_specs(stage_specs: Iterable[StageSpec]) -> tuple[StageSpec, .
     normalized = tuple(stage_specs)
     duplicate_stage_ids = _duplicate_stage_ids(normalized)
     if duplicate_stage_ids:
-        raise ValueError(f"Stage order contract error: duplicate stage IDs {list(duplicate_stage_ids)}.")
+        raise ValueError(
+            f"Stage order contract error: duplicate stage IDs {list(duplicate_stage_ids)}."
+        )
 
     duplicate_order_indices = _duplicate_order_indices(normalized)
     if duplicate_order_indices:
