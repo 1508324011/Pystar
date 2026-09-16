@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "python": {
+      "disable": [
+        "unchecked-throwing-call-python",
+        "no-identity-operator-on-literals",
+        "no-boolean-in-except"
+      ]
+    }
+  }
+}
