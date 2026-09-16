@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import hashlib
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, cast
+from typing import Any, cast
 
 import cv2
 import numpy as np
@@ -36,7 +36,9 @@ class _FakeLoader:
     volumes: dict[tuple[int, int], NDArray[Any]]
     root: Path
 
-    def __init__(self, volumes: dict[tuple[int, int], NDArray[Any]], root: Path) -> None:
+    def __init__(
+        self, volumes: dict[tuple[int, int], NDArray[Any]], root: Path
+    ) -> None:
         self.volumes = volumes
         self.root = root
 
@@ -51,7 +53,9 @@ class _FakeLoader:
 
 
 def _step(method: str, params: dict[str, Any] | None = None) -> PreprocessingStep:
-    return PreprocessingStep(method=method, provider="native", params={} if params is None else params)
+    return PreprocessingStep(
+        method=method, provider="native", params={} if params is None else params
+    )
 
 
 def _config(tmp_path: Path, sequence: list[PreprocessingStep]) -> Any:
@@ -83,18 +87,12 @@ def _volumes() -> dict[tuple[int, int], NDArray[Any]]:
     return volumes
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _writer_for_root(sanitizer: DataSanitizer, output_root: Path, fov_id: int):
     def write(img: Any, round_id: int, channel_id: int) -> Path:
         paths = get_fov_output_structure(output_root, fov_id)
-        path = paths["cleaned"] / sanitizer._flat_clean_filename(fov_id, round_id, channel_id)
+        path = paths["cleaned"] / sanitizer._flat_clean_filename(
+            fov_id, round_id, channel_id
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
         tifffile.imwrite(path, img, compression="zlib")
         return path
@@ -102,7 +100,9 @@ def _writer_for_root(sanitizer: DataSanitizer, output_root: Path, fov_id: int):
     return write
 
 
-def _baseline_median_filter(img: NDArray[Any], params: dict[str, Any], ctx: dict[str, Any]) -> NDArray[Any]:
+def _baseline_median_filter(
+    img: NDArray[Any], params: dict[str, Any], ctx: dict[str, Any]
+) -> NDArray[Any]:
     _ = ctx
     k = params.get("kernel_size", 3)
     if k % 2 == 0:
@@ -117,20 +117,27 @@ def _baseline_median_filter(img: NDArray[Any], params: dict[str, Any], ctx: dict
         return cast(NDArray[Any], blurred)
 
     if img_u8.ndim == 3:
-        res_u8 = cast(NDArray[Any], np.stack([median_blur_slice(cast(NDArray[Any], s)) for s in img_u8]))
+        res_u8 = cast(
+            NDArray[Any],
+            np.stack([median_blur_slice(cast(NDArray[Any], s)) for s in img_u8]),
+        )
     else:
         res_u8 = median_blur_slice(img_u8)
 
     return cast(NDArray[Any], res_u8.astype(np.float32) / 255.0)
 
 
-def _baseline_gaussian_blur(img: NDArray[Any], params: dict[str, Any], ctx: dict[str, Any]) -> NDArray[Any]:
+def _baseline_gaussian_blur(
+    img: NDArray[Any], params: dict[str, Any], ctx: dict[str, Any]
+) -> NDArray[Any]:
     _ = ctx
     sigma = params.get("sigma", 1.0)
     if img.ndim == 3:
         return cast(
             NDArray[Any],
-            np.stack([cv2.GaussianBlur(s, (0, 0), sigmaX=sigma, sigmaY=sigma) for s in img]),
+            np.stack(
+                [cv2.GaussianBlur(s, (0, 0), sigmaX=sigma, sigmaY=sigma) for s in img]
+            ),
         )
     return cast(NDArray[Any], cv2.GaussianBlur(img, (0, 0), sigmaX=sigma, sigmaY=sigma))
 
@@ -145,7 +152,9 @@ def _baseline_difference_of_gaussians(
     bg_sigma = params.get("bg_sigma", 5.0)
 
     def blur_slice(slice_2d: NDArray[Any], sigma: float) -> NDArray[Any]:
-        return cast(NDArray[Any], cv2.GaussianBlur(slice_2d, (0, 0), sigmaX=sigma, sigmaY=sigma))
+        return cast(
+            NDArray[Any], cv2.GaussianBlur(slice_2d, (0, 0), sigmaX=sigma, sigmaY=sigma)
+        )
 
     if img.ndim == 3:
         g_small = np.stack([blur_slice(s, spot_sigma) for s in img])
@@ -165,7 +174,11 @@ AtomFunc = Callable[[NDArray[Any], dict[str, Any], dict[str, Any]], NDArray[Any]
     ("atom", "baseline", "params"),
     [
         (op_gaussian_blur, _baseline_gaussian_blur, {"sigma": 0.75}),
-        (op_difference_of_gaussians, _baseline_difference_of_gaussians, {"spot_sigma": 0.6, "bg_sigma": 1.4}),
+        (
+            op_difference_of_gaussians,
+            _baseline_difference_of_gaussians,
+            {"spot_sigma": 0.6, "bg_sigma": 1.4},
+        ),
         (op_median_filter, _baseline_median_filter, {"kernel_size": 4}),
     ],
 )
@@ -190,7 +203,11 @@ def test_stack_kernel_atoms_match_2d_baselines_and_preserve_inputs(
     ("atom", "baseline", "params"),
     [
         (op_gaussian_blur, _baseline_gaussian_blur, {"sigma": 0.75}),
-        (op_difference_of_gaussians, _baseline_difference_of_gaussians, {"spot_sigma": 0.6, "bg_sigma": 1.4}),
+        (
+            op_difference_of_gaussians,
+            _baseline_difference_of_gaussians,
+            {"spot_sigma": 0.6, "bg_sigma": 1.4},
+        ),
         (op_median_filter, _baseline_median_filter, {"kernel_size": 5}),
     ],
 )
@@ -215,7 +232,11 @@ def test_stack_kernel_atoms_match_3d_list_stack_baselines_and_preserve_inputs(
     ("atom", "baseline", "params"),
     [
         (op_gaussian_blur, _baseline_gaussian_blur, {"sigma": 1.1}),
-        (op_difference_of_gaussians, _baseline_difference_of_gaussians, {"spot_sigma": 0.5, "bg_sigma": 1.2}),
+        (
+            op_difference_of_gaussians,
+            _baseline_difference_of_gaussians,
+            {"spot_sigma": 0.5, "bg_sigma": 1.2},
+        ),
         (op_median_filter, _baseline_median_filter, {"kernel_size": 3}),
     ],
 )
@@ -237,7 +258,11 @@ def test_stack_kernel_atoms_handle_single_slice_3d_stacks(
     ("atom", "baseline", "params"),
     [
         (op_gaussian_blur, _baseline_gaussian_blur, {"sigma": 0.9}),
-        (op_difference_of_gaussians, _baseline_difference_of_gaussians, {"spot_sigma": 0.7, "bg_sigma": 1.3}),
+        (
+            op_difference_of_gaussians,
+            _baseline_difference_of_gaussians,
+            {"spot_sigma": 0.7, "bg_sigma": 1.3},
+        ),
         (op_median_filter, _baseline_median_filter, {"kernel_size": 3}),
     ],
 )
@@ -295,8 +320,12 @@ def test_native_kernel_clean_tiffs_match_stage27_list_stack_baseline(
     sanitizer = DataSanitizer(cast(Any, cfg))
     fake_loader = cast(Any, _FakeLoader(_volumes(), tmp_path / "raw"))
 
-    monkeypatch.setitem(preprocessing_module.PROCESSOR_MAP, "median_filter", _baseline_median_filter)
-    monkeypatch.setitem(preprocessing_module.PROCESSOR_MAP, "gaussian_blur", _baseline_gaussian_blur)
+    monkeypatch.setitem(
+        preprocessing_module.PROCESSOR_MAP, "median_filter", _baseline_median_filter
+    )
+    monkeypatch.setitem(
+        preprocessing_module.PROCESSOR_MAP, "gaussian_blur", _baseline_gaussian_blur
+    )
     monkeypatch.setitem(
         preprocessing_module.PROCESSOR_MAP,
         "difference_of_gaussians",
@@ -310,9 +339,17 @@ def test_native_kernel_clean_tiffs_match_stage27_list_stack_baseline(
         output_writer=_writer_for_root(sanitizer, tmp_path / "baseline", 1),
     )
 
-    monkeypatch.setitem(preprocessing_module.PROCESSOR_MAP, "median_filter", op_median_filter)
-    monkeypatch.setitem(preprocessing_module.PROCESSOR_MAP, "gaussian_blur", op_gaussian_blur)
-    monkeypatch.setitem(preprocessing_module.PROCESSOR_MAP, "difference_of_gaussians", op_difference_of_gaussians)
+    monkeypatch.setitem(
+        preprocessing_module.PROCESSOR_MAP, "median_filter", op_median_filter
+    )
+    monkeypatch.setitem(
+        preprocessing_module.PROCESSOR_MAP, "gaussian_blur", op_gaussian_blur
+    )
+    monkeypatch.setitem(
+        preprocessing_module.PROCESSOR_MAP,
+        "difference_of_gaussians",
+        op_difference_of_gaussians,
+    )
     candidate = sanitizer._run_native_preprocessing_kernel(
         fov_id=1,
         loader=fake_loader,
@@ -321,18 +358,28 @@ def test_native_kernel_clean_tiffs_match_stage27_list_stack_baseline(
         output_writer=_writer_for_root(sanitizer, tmp_path / "candidate", 1),
     )
 
-    baseline_files = {Path(path).name: Path(path) for path in cast(list[str], baseline["output_files"])}
-    candidate_files = {Path(path).name: Path(path) for path in cast(list[str], candidate["output_files"])}
-    assert set(baseline_files) == set(candidate_files) == {
-        "clean_fov_1_round_1_ch_0.tif",
-        "clean_fov_1_round_1_ch_1.tif",
-        "clean_fov_1_round_2_ch_0.tif",
-        "clean_fov_1_round_2_ch_1.tif",
+    baseline_files = {
+        Path(path).name: Path(path)
+        for path in cast(list[str], baseline["output_files"])
     }
+    candidate_files = {
+        Path(path).name: Path(path)
+        for path in cast(list[str], candidate["output_files"])
+    }
+    assert (
+        set(baseline_files)
+        == set(candidate_files)
+        == {
+            "clean_fov_1_round_1_ch_0.tif",
+            "clean_fov_1_round_1_ch_1.tif",
+            "clean_fov_1_round_2_ch_0.tif",
+            "clean_fov_1_round_2_ch_1.tif",
+        }
+    )
 
     for name, baseline_path in baseline_files.items():
         candidate_path = candidate_files[name]
-        assert _sha256_file(candidate_path) == _sha256_file(baseline_path)
+        assert candidate_path.read_bytes() == baseline_path.read_bytes()
         baseline_array = tifffile.imread(baseline_path)
         candidate_array = tifffile.imread(candidate_path)
         assert baseline_array.dtype == np.uint8

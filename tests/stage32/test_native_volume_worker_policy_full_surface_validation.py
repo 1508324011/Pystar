@@ -2,16 +2,14 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import pytest
 import tifffile
 import yaml
-
-DEFAULT_CLEAN_TIFF_DTYPE = np.dtype("uint8")
 
 from scripts.profile_native_preprocessing_calibration import (
     CALIBRATION_PROFILE_SCHEMA_NAME,
@@ -26,6 +24,8 @@ from scripts.validate_native_volume_worker_sweep import (
     build_sweep_payload,
     write_sweep_artifacts,
 )
+
+DEFAULT_CLEAN_TIFF_DTYPE = np.dtype("uint8")
 
 
 def _base_config_payload(tmp_path: Path) -> dict[str, Any]:
@@ -64,11 +64,21 @@ def _base_config_payload(tmp_path: Path) -> dict[str, Any]:
             "preprocessing": {
                 "sequence": [{"method": "none", "provider": "native", "params": {}}],
             },
-            "registration": {"reference_round": 1, "source": {"method": "mip_all_channels", "mip_channels": [0, 1]}},
+            "registration": {
+                "reference_round": 1,
+                "source": {"method": "mip_all_channels", "mip_channels": [0, 1]},
+            },
             "spot_finding": {"algorithm": "peak_local_max", "provider": "native"},
-            "extraction": {"method": "box_sum", "provider": "native", "transform_application_mode": "image_warp"},
+            "extraction": {
+                "method": "box_sum",
+                "provider": "native",
+                "transform_application_mode": "image_warp",
+            },
             "decoding": {},
-            "output": {"directory": str(tmp_path / "production_out"), "save_qc_images": True},
+            "output": {
+                "directory": str(tmp_path / "production_out"),
+                "save_qc_images": True,
+            },
             "qc": {"enable": True},
         },
     }
@@ -95,7 +105,11 @@ def _stage32_payload(
     production_root_base: Path | None = None,
     policy_candidate_workers: Sequence[int] = (4,),
 ) -> dict[str, object]:
-    round_args = [] if target_rounds is None else ["--rounds", ",".join(str(round_id) for round_id in target_rounds)]
+    round_args = (
+        []
+        if target_rounds is None
+        else ["--rounds", ",".join(str(round_id) for round_id in target_rounds)]
+    )
     existing = profile_paths if existing_profiles is None else existing_profiles
     return build_sweep_payload(
         config_path=config_path,
@@ -108,12 +122,17 @@ def _stage32_payload(
         compare_repeat_index=0,
         baseline_commit="baseline",
         validation_worktree=validation_worktree,
-        production_root_base=production_root_base or (tmp_path / "generated_production_roots"),
+        production_root_base=production_root_base
+        or (tmp_path / "generated_production_roots"),
         source_root=Path(__file__).resolve().parents[2],
         existing_profiles=existing,
         baseline_profile_json=baseline_profile_json,
         skip_reason="not skipped",
-        argv=["validate_native_volume_worker_sweep.py", "--stage32-policy", *round_args],
+        argv=[
+            "validate_native_volume_worker_sweep.py",
+            "--stage32-policy",
+            *round_args,
+        ],
         stage32_policy=True,
         policy_candidate_workers=policy_candidate_workers,
         surface_scope=surface_scope,
@@ -121,9 +140,13 @@ def _stage32_payload(
     )
 
 
-def _worker_config_payload(base_payload: dict[str, Any], *, worker_count: int, output_dir: Path) -> dict[str, Any]:
+def _worker_config_payload(
+    base_payload: dict[str, Any], *, worker_count: int, output_dir: Path
+) -> dict[str, Any]:
     payload = copy.deepcopy(base_payload)
-    preprocessing = cast(dict[str, Any], cast(dict[str, Any], payload["pipeline"])["preprocessing"])
+    preprocessing = cast(
+        dict[str, Any], cast(dict[str, Any], payload["pipeline"])["preprocessing"]
+    )
     preprocessing["native_volume_workers"] = worker_count
     output = cast(dict[str, Any], cast(dict[str, Any], payload["pipeline"])["output"])
     output["directory"] = str(output_dir)
@@ -136,7 +159,14 @@ def _clean_filename(fov_id: int, round_id: int, channel_id: int) -> str:
 
 def _ensure_canonical_dirs(repeat_root: Path, fov_id: int) -> Path:
     fov_root = repeat_root / f"Position{fov_id}" / "output_pystar"
-    for name in ("transforms", "spots", "extraction", "decoded", "qc_reports", "clean_data"):
+    for name in (
+        "transforms",
+        "spots",
+        "extraction",
+        "decoded",
+        "qc_reports",
+        "clean_data",
+    ):
         (fov_root / name).mkdir(parents=True, exist_ok=True)
     return fov_root / "clean_data"
 
@@ -158,7 +188,11 @@ def _write_clean_tiffs(
         for channel_id in channels:
             if (int(round_id), int(channel_id)) in omitted_outputs:
                 continue
-            base = np.arange(12, dtype=np.uint8).reshape(1, 3, 4) + round_id * 10 + channel_id
+            base = (
+                np.arange(12, dtype=np.uint8).reshape(1, 3, 4)
+                + round_id * 10
+                + channel_id
+            )
             array = (base + value_offset).astype(dtype)
             path = clean_dir / _clean_filename(fov_id, round_id, channel_id)
             _ = tifffile.imwrite(path, array)
@@ -198,8 +232,14 @@ def _profile_payload(
         "call_count": 4,
         "real_match_call_count": 2,
         "no_reference_noop_call_count": 2,
-        "real_match_duration_ms": {"total_duration_ms": 10.0, "median_duration_ms": 5.0},
-        "no_reference_noop_duration_ms": {"total_duration_ms": 2.0, "median_duration_ms": 1.0},
+        "real_match_duration_ms": {
+            "total_duration_ms": 10.0,
+            "median_duration_ms": 5.0,
+        },
+        "no_reference_noop_duration_ms": {
+            "total_duration_ms": 2.0,
+            "median_duration_ms": 1.0,
+        },
         "by_scope": {},
     }
     payload: dict[str, Any] = {
@@ -208,10 +248,11 @@ def _profile_payload(
         "source": {
             "repo_root": str(Path(__file__).resolve().parents[2]),
             "config_path": str(source_config_path),
-            "config_sha256": _sha256_for_test(source_config_path),
             "candidate_commit": source_commit,
             "git_commit": source_commit,
-            "validation_worktree": None if validation_worktree is None else str(validation_worktree),
+            "validation_worktree": None
+            if validation_worktree is None
+            else str(validation_worktree),
         },
         "profile_configuration": {
             "fov_ids": [fov_id],
@@ -256,13 +297,6 @@ def _profile_payload(
     return payload
 
 
-def _sha256_for_test(path: Path) -> str:
-    import hashlib
-
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    return f"sha256:{digest}"
-
-
 def _mapping(value: object) -> Mapping[str, Any]:
     return cast(Mapping[str, Any], value)
 
@@ -285,12 +319,19 @@ def _write_existing_profiles(
     config_path = tmp_path / "base.yaml"
     _write_yaml(config_path, base_config)
     profile_paths: dict[str, Path] = {}
-    for worker_count, wall_total_ms, value_offset in ((1, 100.0, 0), (4, 40.0, workers4_value_offset)):
+    for worker_count, wall_total_ms, value_offset in (
+        (1, 100.0, 0),
+        (4, 40.0, workers4_value_offset),
+    ):
         label = f"workers_{worker_count}"
         source_config = tmp_path / "profile_source_configs" / f"{label}.yaml"
         _write_yaml(
             source_config,
-            _worker_config_payload(base_config, worker_count=worker_count, output_dir=tmp_path / "profile_production" / label),
+            _worker_config_payload(
+                base_config,
+                worker_count=worker_count,
+                output_dir=tmp_path / "profile_production" / label,
+            ),
         )
         payload = _profile_payload(
             label=label,
@@ -312,7 +353,9 @@ def _write_existing_profiles(
     return config_path, tmp_path / "stage32_out", profile_paths
 
 
-def test_stage32_full_surface_pass_records_policy_and_exact_clean_gate(tmp_path: Path) -> None:
+def test_stage32_full_surface_pass_records_policy_and_exact_clean_gate(
+    tmp_path: Path,
+) -> None:
     validation_worktree = tmp_path / "pystar-next"
     base_config = _base_config_payload(tmp_path)
     base_config["api_token"] = "super-secret"
@@ -378,7 +421,9 @@ def test_stage32_full_surface_pass_records_policy_and_exact_clean_gate(tmp_path:
     assert "native_volume_workers=4" in markdown
 
 
-def test_stage32_limited_surface_is_inconclusive_even_when_clean_outputs_match(tmp_path: Path) -> None:
+def test_stage32_limited_surface_is_inconclusive_even_when_clean_outputs_match(
+    tmp_path: Path,
+) -> None:
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=_base_config_payload(tmp_path),
@@ -406,7 +451,10 @@ def test_stage32_limited_surface_is_inconclusive_even_when_clean_outputs_match(t
 def test_stage32_declared_full_multi_fov_subset_is_inconclusive(tmp_path: Path) -> None:
     base_config = _base_config_payload(tmp_path)
     dataset = cast(dict[str, Any], base_config["dataset"])
-    dataset["samples"] = {"sample_a": {"positions": [1]}, "sample_b": {"positions": [2]}}
+    dataset["samples"] = {
+        "sample_a": {"positions": [1]},
+        "sample_b": {"positions": [2]},
+    }
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=base_config,
@@ -431,7 +479,9 @@ def test_stage32_declared_full_multi_fov_subset_is_inconclusive(tmp_path: Path) 
     assert _mapping(payload["verdict"])["status"] == "inconclusive"
 
 
-def test_stage32_shared_clean_tiff_omission_fails_expected_surface_gate(tmp_path: Path) -> None:
+def test_stage32_shared_clean_tiff_omission_fails_expected_surface_gate(
+    tmp_path: Path,
+) -> None:
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=_base_config_payload(tmp_path),
@@ -455,7 +505,9 @@ def test_stage32_shared_clean_tiff_omission_fails_expected_surface_gate(tmp_path
     assert surface_gate["missing_expected_clean_tiff_count"] == 2
     first_profile_row = _mapping(_sequence(surface_gate["profile_rows"])[0])
     assert first_profile_row["missing_expected_clean_tiff_count"] == 1
-    assert "clean_fov_1_round_2_ch_1.tif" in str(first_profile_row["missing_expected_clean_tiffs"])
+    assert "clean_fov_1_round_2_ch_1.tif" in str(
+        first_profile_row["missing_expected_clean_tiffs"]
+    )
     assert _mapping(payload["verdict"])["status"] == "fail"
 
 
@@ -482,7 +534,9 @@ def test_stage32_expected_surface_uses_only_seq_channels(tmp_path: Path) -> None
 
     surface = _mapping(payload["validation_surface"])
     assert surface["selected_channel_ids_by_round"] == {"1": [0, 1], "2": [0, 1]}
-    surface_gate = _mapping(_mapping(payload["worker_policy"])["surface_completeness_gate"])
+    surface_gate = _mapping(
+        _mapping(payload["worker_policy"])["surface_completeness_gate"]
+    )
     assert surface_gate["status"] == "pass"
     assert surface_gate["expected_clean_tiff_count"] == 4
     assert "clean_fov_1_round_1_ch_2.tif" not in str(surface_gate)
@@ -510,7 +564,11 @@ def test_stage32_rejects_non_serial_loaded_baseline_profile(tmp_path: Path) -> N
     verdict = _mapping(payload["verdict"])
     assert verdict["status"] == "fail"
     fail_loud_errors = _sequence(payload["fail_loud_errors"])
-    baseline_error = next(_mapping(record) for record in fail_loud_errors if _mapping(record)["label"] == "baseline")
+    baseline_error = next(
+        _mapping(record)
+        for record in fail_loud_errors
+        if _mapping(record)["label"] == "baseline"
+    )
     assert "does not match expected 1" in str(baseline_error["error_message"])
 
 
@@ -545,7 +603,9 @@ def test_stage32_value_drift_fails_exact_clean_gate(tmp_path: Path) -> None:
     assert first_file_row["max_abs_diff"] == 3
 
 
-def test_stage32_rejects_candidate_worker_equal_to_serial_baseline(tmp_path: Path) -> None:
+def test_stage32_rejects_candidate_worker_equal_to_serial_baseline(
+    tmp_path: Path,
+) -> None:
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=_base_config_payload(tmp_path),
@@ -563,14 +623,18 @@ def test_stage32_rejects_candidate_worker_equal_to_serial_baseline(tmp_path: Pat
         )
 
 
-def test_stage32_rejects_generated_output_overlap_with_production_root(tmp_path: Path) -> None:
+def test_stage32_rejects_generated_output_overlap_with_production_root(
+    tmp_path: Path,
+) -> None:
     base_config = _base_config_payload(tmp_path)
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=base_config,
         target_rounds=None,
     )
-    production_output_dir = Path(str(_mapping(_mapping(base_config["pipeline"])["output"])["directory"]))
+    production_output_dir = Path(
+        str(_mapping(_mapping(base_config["pipeline"])["output"])["directory"])
+    )
 
     with pytest.raises(ValueError, match="must not overlap the base config"):
         _ = _stage32_payload(
@@ -622,11 +686,16 @@ def _stage33_payload(
     )
 
 
-def test_stage33_fov1_policy_passes_on_fov1_surface_without_multi_fov_claim(tmp_path: Path) -> None:
+def test_stage33_fov1_policy_passes_on_fov1_surface_without_multi_fov_claim(
+    tmp_path: Path,
+) -> None:
     validation_worktree = tmp_path / "pystar-next"
     base_config = _base_config_payload(tmp_path)
     dataset = cast(dict[str, Any], base_config["dataset"])
-    dataset["samples"] = {"sample_a": {"positions": [1]}, "sample_b": {"positions": [2, 3]}}
+    dataset["samples"] = {
+        "sample_a": {"positions": [1]},
+        "sample_b": {"positions": [2, 3]},
+    }
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=base_config,
@@ -652,7 +721,9 @@ def test_stage33_fov1_policy_passes_on_fov1_surface_without_multi_fov_claim(tmp_
     assert surface["configured_non_policy_fov_ids"] == [2, 3]
     assert surface["multi_fov_policy_ready"] is False
     assert surface["multi_fov_readiness_claimed"] is False
-    assert "must not be used as multi-FOV" in str(surface["multi_fov_readiness_disclaimer"])
+    assert "must not be used as multi-FOV" in str(
+        surface["multi_fov_readiness_disclaimer"]
+    )
 
     worker_policy = _mapping(payload["worker_policy"])
     assert _mapping(worker_policy["clean_equivalence_gate"])["status"] == "pass"
@@ -676,14 +747,18 @@ def test_stage33_fov1_policy_passes_on_fov1_surface_without_multi_fov_claim(tmp_
 
     json_path, markdown_path = write_sweep_artifacts(payload, output_dir)
     assert json_path.name == "stage33_fov1_native_volume_worker_policy_validation.json"
-    assert markdown_path.name == "stage33_fov1_native_volume_worker_policy_validation.md"
+    assert (
+        markdown_path.name == "stage33_fov1_native_volume_worker_policy_validation.md"
+    )
     assert (output_dir / STAGE33_FOV1_OUTPUT_MARKER).exists()
     markdown = markdown_path.read_text(encoding="utf-8")
     assert "Stage33 FOV1 Worker Policy Gate" in markdown
     assert "fov1_only" in markdown
 
 
-def test_stage33_fov1_policy_is_inconclusive_when_configured_rounds_are_omitted(tmp_path: Path) -> None:
+def test_stage33_fov1_policy_is_inconclusive_when_configured_rounds_are_omitted(
+    tmp_path: Path,
+) -> None:
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=_base_config_payload(tmp_path),
@@ -708,13 +783,18 @@ def test_stage33_fov1_policy_is_inconclusive_when_configured_rounds_are_omitted(
     verdict = _mapping(payload["verdict"])
     assert verdict["status"] == "inconclusive"
     assert "did not validate the complete FOV1 policy surface" in str(verdict["reason"])
-    assert "No FOV1 opt-in worker policy recommendation" in str(verdict["opt_in_recommendation"])
+    assert "No FOV1 opt-in worker policy recommendation" in str(
+        verdict["opt_in_recommendation"]
+    )
 
 
 def test_stage33_fov1_policy_rejects_non_fov1_selection(tmp_path: Path) -> None:
     base_config = _base_config_payload(tmp_path)
     dataset = cast(dict[str, Any], base_config["dataset"])
-    dataset["samples"] = {"sample_a": {"positions": [1]}, "sample_b": {"positions": [2]}}
+    dataset["samples"] = {
+        "sample_a": {"positions": [1]},
+        "sample_b": {"positions": [2]},
+    }
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=base_config,
@@ -742,7 +822,9 @@ def test_stage33_fov1_policy_rejects_non_fov1_selection(tmp_path: Path) -> None:
     assert not _sequence(payload["fail_loud_errors"])
 
 
-def test_stage33_and_stage32_policy_modes_are_mutually_exclusive(tmp_path: Path) -> None:
+def test_stage33_and_stage32_policy_modes_are_mutually_exclusive(
+    tmp_path: Path,
+) -> None:
     config_path, output_dir, profile_paths = _write_existing_profiles(
         tmp_path=tmp_path,
         base_config=_base_config_payload(tmp_path),

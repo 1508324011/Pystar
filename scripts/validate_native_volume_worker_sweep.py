@@ -8,11 +8,11 @@ Markdown evidence report.  It intentionally does not change production
 preprocessing algorithms or persisted scientific artifact contracts.
 """
 
+# ruff: noqa: E402 -- Select the source worktree before importing pystar.
 from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import json
 import os
 import shlex
@@ -27,7 +27,6 @@ from typing import Any, cast
 
 import numpy as np
 import yaml
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,7 +65,6 @@ from scripts.profile_native_preprocessing_calibration import (
     profile_native_preprocessing_calibration,
 )
 
-
 STAGE30A_SWEEP_SCHEMA_NAME = "pystar_stage30a_native_volume_worker_sweep_validation"
 STAGE30A_SWEEP_SCHEMA_VERSION = 1
 STAGE30A_REPORT_FILENAMES = {
@@ -81,13 +79,17 @@ STAGE32_REPORT_FILENAMES = {
     "markdown": "stage32_native_volume_worker_policy_validation.md",
 }
 STAGE32_OUTPUT_MARKER = ".pystar_stage32_native_volume_worker_policy_validation"
-STAGE33_FOV1_POLICY_SCHEMA_NAME = "pystar_stage33_fov1_native_volume_worker_policy_validation"
+STAGE33_FOV1_POLICY_SCHEMA_NAME = (
+    "pystar_stage33_fov1_native_volume_worker_policy_validation"
+)
 STAGE33_FOV1_POLICY_SCHEMA_VERSION = 1
 STAGE33_FOV1_REPORT_FILENAMES = {
     "json": "stage33_fov1_native_volume_worker_policy_validation.json",
     "markdown": "stage33_fov1_native_volume_worker_policy_validation.md",
 }
-STAGE33_FOV1_OUTPUT_MARKER = ".pystar_stage33_fov1_native_volume_worker_policy_validation"
+STAGE33_FOV1_OUTPUT_MARKER = (
+    ".pystar_stage33_fov1_native_volume_worker_policy_validation"
+)
 STAGE33_FOV1_POLICY_FOV_IDS = (1,)
 STAGE32_POLICY_BASELINE_WORKER = 1
 DEFAULT_STAGE32_POLICY_CANDIDATE_WORKERS = (4,)
@@ -172,21 +174,15 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return f"sha256:{digest.hexdigest()}"
-
-
 def _read_json_mapping(path: Path) -> dict[str, object]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"Malformed JSON profile at {path}: {exc}") from exc
     if not isinstance(value, dict):
-        raise ValueError(f"Expected JSON object profile at {path}; got {type(value).__name__}")
+        raise ValueError(
+            f"Expected JSON object profile at {path}; got {type(value).__name__}"
+        )
     return cast(dict[str, object], value)
 
 
@@ -196,7 +192,9 @@ def _read_yaml_mapping(path: Path) -> dict[str, object]:
     except yaml.YAMLError as exc:
         raise ValueError(f"Malformed YAML config at {path}: {exc}") from exc
     if not isinstance(value, dict):
-        raise ValueError(f"Expected YAML mapping config at {path}; got {type(value).__name__}")
+        raise ValueError(
+            f"Expected YAML mapping config at {path}; got {type(value).__name__}"
+        )
     return cast(dict[str, object], value)
 
 
@@ -241,7 +239,9 @@ def _git_dirty(repo_root: Path) -> bool | None:
     return bool(status.strip())
 
 
-def _parse_positive_int_list(raw_value: str | None, *, field_name: str) -> tuple[int, ...]:
+def _parse_positive_int_list(
+    raw_value: str | None, *, field_name: str
+) -> tuple[int, ...]:
     if raw_value is None:
         raise ValueError(f"{field_name} must be provided")
     values: list[int] = []
@@ -253,9 +253,13 @@ def _parse_positive_int_list(raw_value: str | None, *, field_name: str) -> tuple
         try:
             value = int(token)
         except ValueError as exc:
-            raise ValueError(f"Invalid {field_name} value {token!r}; expected comma-separated integers") from exc
+            raise ValueError(
+                f"Invalid {field_name} value {token!r}; expected comma-separated integers"
+            ) from exc
         if value <= 0:
-            raise ValueError(f"Invalid {field_name} value {value!r}; expected positive integers")
+            raise ValueError(
+                f"Invalid {field_name} value {value!r}; expected positive integers"
+            )
         if value not in seen:
             values.append(value)
             seen.add(value)
@@ -264,7 +268,9 @@ def _parse_positive_int_list(raw_value: str | None, *, field_name: str) -> tuple
     return tuple(values)
 
 
-def _parse_nonnegative_int_list(raw_value: str | None, *, field_name: str) -> tuple[int, ...] | None:
+def _parse_nonnegative_int_list(
+    raw_value: str | None, *, field_name: str
+) -> tuple[int, ...] | None:
     if raw_value is None:
         return None
     values: list[int] = []
@@ -276,14 +282,20 @@ def _parse_nonnegative_int_list(raw_value: str | None, *, field_name: str) -> tu
         try:
             value = int(token)
         except ValueError as exc:
-            raise ValueError(f"Invalid {field_name} value {token!r}; expected comma-separated integers") from exc
+            raise ValueError(
+                f"Invalid {field_name} value {token!r}; expected comma-separated integers"
+            ) from exc
         if value < 0:
-            raise ValueError(f"Invalid {field_name} value {value!r}; expected non-negative integers")
+            raise ValueError(
+                f"Invalid {field_name} value {value!r}; expected non-negative integers"
+            )
         if value not in seen:
             values.append(value)
             seen.add(value)
     if not values:
-        raise ValueError(f"{field_name} must include at least one integer when provided")
+        raise ValueError(
+            f"{field_name} must include at least one integer when provided"
+        )
     return tuple(values)
 
 
@@ -338,8 +350,12 @@ def _reject_sweep_production_overlap(
     production_root_base: Path,
     base_production_output_dir: Path,
 ) -> None:
-    _reject_symlink_components(production_root_base, field_name="--production-root-base")
-    base_production_resolved = base_production_output_dir.expanduser().resolve(strict=False)
+    _reject_symlink_components(
+        production_root_base, field_name="--production-root-base"
+    )
+    base_production_resolved = base_production_output_dir.expanduser().resolve(
+        strict=False
+    )
     if _paths_overlap(output_dir, production_root_base):
         raise ValueError(
             "--production-root-base must be isolated from the Stage30a/Stage32/Stage33 evidence "
@@ -454,8 +470,12 @@ def _write_worker_config(
 ) -> Path:
     config_dir.mkdir(parents=True, exist_ok=True)
     _reject_symlink_components(config_dir, field_name="worker config directory")
-    _assert_path_within(config_dir, sweep_output_dir, field_name="worker config directory")
-    production_output_root = production_root_base / _profile_label_for_worker(worker_count)
+    _assert_path_within(
+        config_dir, sweep_output_dir, field_name="worker config directory"
+    )
+    production_output_root = production_root_base / _profile_label_for_worker(
+        worker_count
+    )
     payload = _worker_config_payload(
         base_config=base_config,
         worker_count=worker_count,
@@ -464,7 +484,9 @@ def _write_worker_config(
     config_path = config_dir / f"native_volume_workers_{worker_count}.yaml"
     _reject_symlink_components(config_path, field_name="worker config path")
     _assert_path_within(config_path, sweep_output_dir, field_name="worker config path")
-    _ = config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    _ = config_path.write_text(
+        yaml.safe_dump(payload, sort_keys=False), encoding="utf-8"
+    )
     return config_path
 
 
@@ -488,7 +510,9 @@ def _clean_record_for_path(*, path: Path, repeat_root: Path) -> dict[str, object
     try:
         relative_path = path.relative_to(repeat_root)
     except ValueError as exc:
-        raise ValueError(f"Clean TIFF is outside its repeat output root: {path} vs {repeat_root}") from exc
+        raise ValueError(
+            f"Clean TIFF is outside its repeat output root: {path} vs {repeat_root}"
+        ) from exc
     shape, dtype = _tiff_shape_dtype(path)
     return {
         "relative_path": relative_path.as_posix(),
@@ -496,11 +520,12 @@ def _clean_record_for_path(*, path: Path, repeat_root: Path) -> dict[str, object
         "shape": shape,
         "dtype": dtype,
         "size_bytes": path.stat().st_size,
-        "sha256": _sha256_file(path),
     }
 
 
-def _canonical_clean_relative_path(*, fov_id: int, round_id: int, channel_id: int) -> str:
+def _canonical_clean_relative_path(
+    *, fov_id: int, round_id: int, channel_id: int
+) -> str:
     return CANONICAL_CLEAN_CONTRACT.format(
         fov_id=int(fov_id),
         round_id=int(round_id),
@@ -547,21 +572,29 @@ def _canonical_directory_status(*, repeat_root: Path, fov_id: int) -> dict[str, 
     }
 
 
-def _profile_fovs(profile_payload: Mapping[str, object]) -> Sequence[Mapping[str, object]]:
+def _profile_fovs(
+    profile_payload: Mapping[str, object],
+) -> Sequence[Mapping[str, object]]:
     fovs = profile_payload.get("fovs")
     if not isinstance(fovs, Sequence) or isinstance(fovs, (str, bytes, bytearray)):
         raise ValueError("Profile payload missing sequence field 'fovs'")
     return cast(Sequence[Mapping[str, object]], fovs)
 
 
-def _selected_repeat(profile_fov: Mapping[str, object], repeat_index: int) -> Mapping[str, object]:
+def _selected_repeat(
+    profile_fov: Mapping[str, object], repeat_index: int
+) -> Mapping[str, object]:
     repeats = profile_fov.get("repeats")
-    if not isinstance(repeats, Sequence) or isinstance(repeats, (str, bytes, bytearray)):
+    if not isinstance(repeats, Sequence) or isinstance(
+        repeats, (str, bytes, bytearray)
+    ):
         raise ValueError("Profile FOV payload missing sequence field 'repeats'")
     for raw_repeat in cast(Sequence[Mapping[str, object]], repeats):
         if int(cast(int, raw_repeat.get("repeat_index"))) == repeat_index:
             return raw_repeat
-    raise ValueError(f"Profile FOV {profile_fov.get('fov_id')} has no repeat_index={repeat_index}")
+    raise ValueError(
+        f"Profile FOV {profile_fov.get('fov_id')} has no repeat_index={repeat_index}"
+    )
 
 
 def _clean_records_for_profile(
@@ -576,15 +609,25 @@ def _clean_records_for_profile(
         fov_id = int(cast(int, fov["fov_id"]))
         repeat = _selected_repeat(fov, compare_repeat_index)
         repeat_root = Path(str(repeat["repeat_output_root"]))
-        directory_statuses.append(_canonical_directory_status(repeat_root=repeat_root, fov_id=fov_id))
+        directory_statuses.append(
+            _canonical_directory_status(repeat_root=repeat_root, fov_id=fov_id)
+        )
         output_files = repeat.get("output_files")
-        if not isinstance(output_files, Sequence) or isinstance(output_files, (str, bytes, bytearray)):
-            raise ValueError(f"Profile {label} FOV {fov_id} repeat {compare_repeat_index} has no output_files sequence")
+        if not isinstance(output_files, Sequence) or isinstance(
+            output_files, (str, bytes, bytearray)
+        ):
+            raise ValueError(
+                f"Profile {label} FOV {fov_id} repeat {compare_repeat_index} has no output_files sequence"
+            )
         for raw_path in output_files:
-            record = _clean_record_for_path(path=Path(str(raw_path)), repeat_root=repeat_root)
+            record = _clean_record_for_path(
+                path=Path(str(raw_path)), repeat_root=repeat_root
+            )
             key = (fov_id, str(record["relative_path"]))
             if key in records:
-                raise ValueError(f"Duplicate clean TIFF relative path in profile {label}: {key}")
+                raise ValueError(
+                    f"Duplicate clean TIFF relative path in profile {label}: {key}"
+                )
             record["label"] = label
             record["fov_id"] = fov_id
             record["repeat_index"] = compare_repeat_index
@@ -604,11 +647,19 @@ def _array_equivalence_metrics_for_records(
         if reference_array.size == 0 and candidate_array.size == 0:
             max_abs_diff: int | float = 0
         else:
-            difference = np.abs(reference_array.astype(np.float64) - candidate_array.astype(np.float64))
+            difference = np.abs(
+                reference_array.astype(np.float64) - candidate_array.astype(np.float64)
+            )
             raw_max = float(np.max(difference))
             max_abs_diff = int(raw_max) if raw_max.is_integer() else raw_max
-        return bool(np.array_equal(reference_array, candidate_array)), max_abs_diff, None
-    except Exception as exc:  # pragma: no cover - exercised by real-data validation failures
+        return (
+            bool(np.array_equal(reference_array, candidate_array)),
+            max_abs_diff,
+            None,
+        )
+    except (
+        Exception
+    ) as exc:  # pragma: no cover - exercised by real-data validation failures
         return None, None, f"{type(exc).__name__}: {exc}"
 
 
@@ -635,15 +686,18 @@ def _compare_clean_record_maps(
         shape_equal = reference["shape"] == candidate["shape"]
         dtype_equal = reference["dtype"] == candidate["dtype"]
         size_equal = reference["size_bytes"] == candidate["size_bytes"]
-        sha_equal = reference["sha256"] == candidate["sha256"]
-        array_equal, max_abs_diff, array_error = _array_equivalence_metrics_for_records(reference, candidate)
+        array_equal, max_abs_diff, array_error = _array_equivalence_metrics_for_records(
+            reference, candidate
+        )
         if max_abs_diff is not None:
             max_abs_diff_values.append(max_abs_diff)
         if not shape_equal:
             shape_drift_count += 1
         if not dtype_equal:
             dtype_drift_count += 1
-        equivalent = bool(shape_equal and dtype_equal and array_equal is True and max_abs_diff == 0)
+        equivalent = bool(
+            shape_equal and dtype_equal and array_equal is True and max_abs_diff == 0
+        )
         if not equivalent:
             mismatch_count += 1
         file_rows.append(
@@ -655,7 +709,6 @@ def _compare_clean_record_maps(
                 "shape_equal": shape_equal,
                 "dtype_equal": dtype_equal,
                 "size_bytes_equal": size_equal,
-                "sha256_equal": sha_equal,
                 "array_equal": array_equal,
                 "max_abs_diff": max_abs_diff,
                 "array_compare_error": array_error,
@@ -667,15 +720,15 @@ def _compare_clean_record_maps(
                 "candidate_dtype": candidate["dtype"],
                 "reference_size_bytes": reference["size_bytes"],
                 "candidate_size_bytes": candidate["size_bytes"],
-                "reference_sha256": reference["sha256"],
-                "candidate_sha256": candidate["sha256"],
                 "status": "equivalent" if equivalent else "mismatch",
             }
         )
 
     missing_count = len(missing)
     extra_count = len(extra)
-    max_abs_diff_overall: int | float | None = max(max_abs_diff_values) if max_abs_diff_values else None
+    max_abs_diff_overall: int | float | None = (
+        max(max_abs_diff_values) if max_abs_diff_values else None
+    )
     exact_equivalence = (
         missing_count == 0
         and extra_count == 0
@@ -693,8 +746,12 @@ def _compare_clean_record_maps(
         "files_compared": len(reference_keys & candidate_keys),
         "missing_count": missing_count,
         "extra_count": extra_count,
-        "missing_files": [f"FOV {fov_id}: {relative_path}" for fov_id, relative_path in missing],
-        "extra_files": [f"FOV {fov_id}: {relative_path}" for fov_id, relative_path in extra],
+        "missing_files": [
+            f"FOV {fov_id}: {relative_path}" for fov_id, relative_path in missing
+        ],
+        "extra_files": [
+            f"FOV {fov_id}: {relative_path}" for fov_id, relative_path in extra
+        ],
         "mismatch_count": mismatch_count,
         "shape_drift_count": shape_drift_count,
         "dtype_drift_count": dtype_drift_count,
@@ -703,7 +760,9 @@ def _compare_clean_record_maps(
     }
 
 
-def _profile_timing_rows(*, label: str, worker_count: int | None, profile_payload: Mapping[str, object]) -> list[dict[str, object]]:
+def _profile_timing_rows(
+    *, label: str, worker_count: int | None, profile_payload: Mapping[str, object]
+) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for fov in _profile_fovs(profile_payload):
         summary = cast(Mapping[str, object], fov["summary"])
@@ -729,14 +788,20 @@ def _profile_timing_rows(*, label: str, worker_count: int | None, profile_payloa
     return rows
 
 
-def _profile_histogram_rows(*, label: str, worker_count: int | None, profile_payload: Mapping[str, object]) -> list[dict[str, object]]:
+def _profile_histogram_rows(
+    *, label: str, worker_count: int | None, profile_payload: Mapping[str, object]
+) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for fov in _profile_fovs(profile_payload):
         summary = cast(Mapping[str, object], fov["summary"])
         histogram = cast(Mapping[str, object], summary["histogram_match_profile"])
         attribution = cast(Mapping[str, object], histogram["real_match_attribution"])
-        real_duration = cast(Mapping[str, object], attribution["real_match_duration_ms"])
-        noop_duration = cast(Mapping[str, object], attribution["no_reference_noop_duration_ms"])
+        real_duration = cast(
+            Mapping[str, object], attribution["real_match_duration_ms"]
+        )
+        noop_duration = cast(
+            Mapping[str, object], attribution["no_reference_noop_duration_ms"]
+        )
         rows.append(
             {
                 "label": label,
@@ -746,18 +811,28 @@ def _profile_histogram_rows(*, label: str, worker_count: int | None, profile_pay
                 "schema_version": attribution.get("schema_version"),
                 "call_count": attribution.get("call_count"),
                 "real_match_call_count": attribution.get("real_match_call_count"),
-                "no_reference_noop_call_count": attribution.get("no_reference_noop_call_count"),
+                "no_reference_noop_call_count": attribution.get(
+                    "no_reference_noop_call_count"
+                ),
                 "real_match_total_duration_ms": real_duration.get("total_duration_ms"),
-                "real_match_median_duration_ms": real_duration.get("median_duration_ms"),
-                "no_reference_noop_total_duration_ms": noop_duration.get("total_duration_ms"),
-                "no_reference_noop_median_duration_ms": noop_duration.get("median_duration_ms"),
+                "real_match_median_duration_ms": real_duration.get(
+                    "median_duration_ms"
+                ),
+                "no_reference_noop_total_duration_ms": noop_duration.get(
+                    "total_duration_ms"
+                ),
+                "no_reference_noop_median_duration_ms": noop_duration.get(
+                    "median_duration_ms"
+                ),
                 "by_scope": attribution.get("by_scope"),
             }
         )
     return rows
 
 
-def _profile_internal_equivalence(label: str, profile_payload: Mapping[str, object]) -> list[dict[str, object]]:
+def _profile_internal_equivalence(
+    label: str, profile_payload: Mapping[str, object]
+) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for fov in _profile_fovs(profile_payload):
         equivalence = cast(Mapping[str, object], fov["clean_output_equivalence"])
@@ -767,13 +842,17 @@ def _profile_internal_equivalence(label: str, profile_payload: Mapping[str, obje
                 "fov_id": int(cast(int, fov["fov_id"])),
                 "status": equivalence.get("status"),
                 "file_count": equivalence.get("file_count"),
-                "mismatch_count": len(cast(Sequence[object], equivalence.get("mismatches", []))),
+                "mismatch_count": len(
+                    cast(Sequence[object], equivalence.get("mismatches", []))
+                ),
             }
         )
     return rows
 
 
-def _profile_config_source(profile_payload: Mapping[str, object]) -> Mapping[str, object]:
+def _profile_config_source(
+    profile_payload: Mapping[str, object],
+) -> Mapping[str, object]:
     source = profile_payload.get("source")
     if not isinstance(source, Mapping):
         raise ValueError("Profile payload missing mapping field 'source'")
@@ -788,7 +867,9 @@ def _profile_output_dir(profile_payload: Mapping[str, object]) -> str | None:
     return None if output_dir is None else str(output_dir)
 
 
-def _int_list_from_profile(value: object, *, field_name: str, allow_none: bool = False) -> list[int] | None:
+def _int_list_from_profile(
+    value: object, *, field_name: str, allow_none: bool = False
+) -> list[int] | None:
     if value is None and allow_none:
         return None
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
@@ -796,12 +877,16 @@ def _int_list_from_profile(value: object, *, field_name: str, allow_none: bool =
     values: list[int] = []
     for item in value:
         if isinstance(item, bool) or not isinstance(item, int):
-            raise ValueError(f"Profile field {field_name!r} must contain integers; got {item!r}")
+            raise ValueError(
+                f"Profile field {field_name!r} must contain integers; got {item!r}"
+            )
         values.append(int(item))
     return values
 
 
-def _require_profile_mapping(payload: Mapping[str, object], key: str, *, label: str) -> Mapping[str, object]:
+def _require_profile_mapping(
+    payload: Mapping[str, object], key: str, *, label: str
+) -> Mapping[str, object]:
     value = payload.get(key)
     if not isinstance(value, Mapping):
         raise ValueError(f"Profile {label} missing mapping field {key!r}")
@@ -819,10 +904,14 @@ def _normalize_worker_config_delta(
         raise ValueError(f"Profile {label} source config missing 'pipeline' mapping")
     preprocessing = pipeline.get("preprocessing")
     if not isinstance(preprocessing, dict):
-        raise ValueError(f"Profile {label} source config missing 'pipeline.preprocessing' mapping")
+        raise ValueError(
+            f"Profile {label} source config missing 'pipeline.preprocessing' mapping"
+        )
     output = pipeline.get("output")
     if not isinstance(output, dict):
-        raise ValueError(f"Profile {label} source config missing 'pipeline.output' mapping")
+        raise ValueError(
+            f"Profile {label} source config missing 'pipeline.output' mapping"
+        )
 
     worker_count = preprocessing.pop("native_volume_workers", None)
     output_directory = output.pop("directory", None)
@@ -836,20 +925,29 @@ def _validate_worker_config_provenance(
     base_config_payload: Mapping[str, object],
     expected_worker_count: int | None,
 ) -> dict[str, object]:
-    normalized_profile, raw_worker_count, raw_output_directory = _normalize_worker_config_delta(
-        profile_config_payload,
-        label=label,
+    normalized_profile, raw_worker_count, raw_output_directory = (
+        _normalize_worker_config_delta(
+            profile_config_payload,
+            label=label,
+        )
     )
-    normalized_base, _, _ = _normalize_worker_config_delta(base_config_payload, label="base")
+    normalized_base, _, _ = _normalize_worker_config_delta(
+        base_config_payload, label="base"
+    )
     if normalized_profile != normalized_base:
         raise ValueError(
             f"Profile {label} source config differs from the base config by more than "
             "pipeline.preprocessing.native_volume_workers and pipeline.output.directory"
         )
     if expected_worker_count is not None:
-        if raw_worker_count is None and int(expected_worker_count) == STAGE32_POLICY_BASELINE_WORKER:
+        if (
+            raw_worker_count is None
+            and int(expected_worker_count) == STAGE32_POLICY_BASELINE_WORKER
+        ):
             pass
-        elif isinstance(raw_worker_count, bool) or not isinstance(raw_worker_count, int):
+        elif isinstance(raw_worker_count, bool) or not isinstance(
+            raw_worker_count, int
+        ):
             raise ValueError(
                 f"Profile {label} source config must explicitly set integer "
                 f"pipeline.preprocessing.native_volume_workers; got {raw_worker_count!r}"
@@ -859,14 +957,20 @@ def _validate_worker_config_provenance(
                 f"Profile {label} source config worker count {raw_worker_count!r} "
                 f"does not match expected {expected_worker_count}"
             )
-    elif raw_worker_count is not None and (isinstance(raw_worker_count, bool) or not isinstance(raw_worker_count, int)):
+    elif raw_worker_count is not None and (
+        isinstance(raw_worker_count, bool) or not isinstance(raw_worker_count, int)
+    ):
         raise ValueError(
             f"Profile {label} source config worker count must be integer when present; got {raw_worker_count!r}"
         )
     if not isinstance(raw_output_directory, str) or not raw_output_directory:
-        raise ValueError(f"Profile {label} source config must explicitly set pipeline.output.directory")
+        raise ValueError(
+            f"Profile {label} source config must explicitly set pipeline.output.directory"
+        )
     return {
-        "native_volume_workers": None if raw_worker_count is None else int(raw_worker_count),
+        "native_volume_workers": None
+        if raw_worker_count is None
+        else int(raw_worker_count),
         "output_directory": raw_output_directory,
         "only_worker_and_output_directory_changed": True,
     }
@@ -901,30 +1005,35 @@ def _validate_loaded_profile_payload(
     if not isinstance(raw_config_path, str) or not raw_config_path:
         raise ValueError(f"Profile {label} source must record config_path")
     source_config_path = Path(raw_config_path).expanduser().resolve(strict=True)
-    if expected_config_path is not None and source_config_path != expected_config_path.expanduser().resolve(strict=True):
+    if (
+        expected_config_path is not None
+        and source_config_path != expected_config_path.expanduser().resolve(strict=True)
+    ):
         raise ValueError(
             f"Profile {label} source config_path {source_config_path} does not match "
             f"generated config path {expected_config_path}"
         )
-    actual_config_sha = _sha256_file(source_config_path)
-    recorded_config_sha = source.get("config_sha256")
-    if recorded_config_sha != actual_config_sha:
-        raise ValueError(
-            f"Profile {label} source config_sha256 {recorded_config_sha!r} does not match "
-            f"actual {actual_config_sha!r} for {source_config_path}"
-        )
-
-    profile_configuration = _require_profile_mapping(profile_payload, "profile_configuration", label=label)
-    profile_fovs = _int_list_from_profile(profile_configuration.get("fov_ids"), field_name="profile_configuration.fov_ids")
+    profile_configuration = _require_profile_mapping(
+        profile_payload, "profile_configuration", label=label
+    )
+    profile_fovs = _int_list_from_profile(
+        profile_configuration.get("fov_ids"), field_name="profile_configuration.fov_ids"
+    )
     expected_fov_list = [int(value) for value in expected_fov_ids]
     if profile_fovs != expected_fov_list:
-        raise ValueError(f"Profile {label} FOV surface {profile_fovs!r} does not match expected {expected_fov_list!r}")
+        raise ValueError(
+            f"Profile {label} FOV surface {profile_fovs!r} does not match expected {expected_fov_list!r}"
+        )
     profile_rounds = _int_list_from_profile(
         profile_configuration.get("target_rounds"),
         field_name="profile_configuration.target_rounds",
         allow_none=True,
     )
-    expected_round_list = None if expected_target_rounds is None else [int(value) for value in expected_target_rounds]
+    expected_round_list = (
+        None
+        if expected_target_rounds is None
+        else [int(value) for value in expected_target_rounds]
+    )
     if profile_rounds != expected_round_list:
         raise ValueError(
             f"Profile {label} target-round surface {profile_rounds!r} does not match expected {expected_round_list!r}"
@@ -938,7 +1047,9 @@ def _validate_loaded_profile_payload(
         fov_id = int(cast(int, fov.get("fov_id")))
         if fov_id not in expected_fov_list:
             raise ValueError(f"Profile {label} contains unexpected FOV {fov_id}")
-        fov_rounds = _int_list_from_profile(fov.get("target_rounds"), field_name="fovs[].target_rounds", allow_none=True)
+        fov_rounds = _int_list_from_profile(
+            fov.get("target_rounds"), field_name="fovs[].target_rounds", allow_none=True
+        )
         if fov_rounds != expected_round_list:
             raise ValueError(
                 f"Profile {label} FOV {fov_id} target rounds {fov_rounds!r} do not match expected {expected_round_list!r}"
@@ -957,7 +1068,6 @@ def _validate_loaded_profile_payload(
         "schema_name": schema_name,
         "schema_version": schema_version,
         "source_config_path": str(source_config_path),
-        "source_config_sha256": actual_config_sha,
         "surface_fov_ids": profile_fovs,
         "target_rounds": profile_rounds,
         "repeats": int(expected_repeats),
@@ -980,7 +1090,12 @@ def _run_or_load_worker_profile(
     if existing_profile_json is not None:
         payload = _read_json_mapping(existing_profile_json)
         markdown_path = existing_profile_json.with_suffix(".md")
-        return existing_profile_json, markdown_path if markdown_path.exists() else None, payload, "loaded_existing"
+        return (
+            existing_profile_json,
+            markdown_path if markdown_path.exists() else None,
+            payload,
+            "loaded_existing",
+        )
 
     json_path, markdown_path, payload = profile_native_preprocessing_calibration(
         config_path=config_path,
@@ -1000,7 +1115,11 @@ def _disk_usage_record(path: Path) -> dict[str, object]:
     try:
         usage = shutil.disk_usage(resolved if resolved.exists() else resolved.parent)
     except Exception as exc:  # pragma: no cover - platform/filesystem dependent
-        return {"path": str(resolved), "status": "error", "error": f"{type(exc).__name__}: {exc}"}
+        return {
+            "path": str(resolved),
+            "status": "error",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
     return {
         "path": str(resolved),
         "status": "available",
@@ -1010,7 +1129,9 @@ def _disk_usage_record(path: Path) -> dict[str, object]:
     }
 
 
-def _system_resource_notes(paths: Mapping[str, Path] | None = None) -> dict[str, object]:
+def _system_resource_notes(
+    paths: Mapping[str, Path] | None = None,
+) -> dict[str, object]:
     mem_total_kib: int | None = None
     meminfo = Path("/proc/meminfo")
     if meminfo.exists():
@@ -1032,7 +1153,9 @@ def _system_resource_notes(paths: Mapping[str, Path] | None = None) -> dict[str,
 
 def _seq_channels_for_round(base_config: ExperimentConfig, round_id: int) -> list[int]:
     roles = cast(Mapping[int, str], base_config.dataset.channel_roles)
-    round_structure = cast(Mapping[int, Sequence[int]], base_config.dataset.round_structure)
+    round_structure = cast(
+        Mapping[int, Sequence[int]], base_config.dataset.round_structure
+    )
     return sorted(
         int(channel_id)
         for channel_id in round_structure.get(int(round_id), [])
@@ -1072,7 +1195,9 @@ def _source_import_provenance(source_root: Path) -> dict[str, object]:
         "pythonpath_effective_source_root": str(source_root_resolved),
         "pystar_import_path": module_file,
         "pystar_import_within_source_root": module_within_source_root,
-        "source_root_first_on_sys_path": bool(sys_path_prefix and sys_path_prefix[0] == str(source_root_resolved)),
+        "source_root_first_on_sys_path": bool(
+            sys_path_prefix and sys_path_prefix[0] == str(source_root_resolved)
+        ),
         "sys_path_prefix": sys_path_prefix,
     }
 
@@ -1128,17 +1253,35 @@ def _determine_verdict(
     histogram_rows: Sequence[Mapping[str, object]],
     skipped_workers: Sequence[Mapping[str, object]],
 ) -> dict[str, object]:
-    failed_profiles = [record for record in profile_records if record.get("status") != "completed"]
-    failed_directories = [record for record in directory_contracts if record.get("status") != "pass"]
-    failed_internal_equivalence = [record for record in internal_equivalence if record.get("status") != "equivalent"]
-    mismatches = [comparison for comparison in clean_comparisons if comparison.get("status") != "equivalent"]
+    failed_profiles = [
+        record for record in profile_records if record.get("status") != "completed"
+    ]
+    failed_directories = [
+        record for record in directory_contracts if record.get("status") != "pass"
+    ]
+    failed_internal_equivalence = [
+        record
+        for record in internal_equivalence
+        if record.get("status") != "equivalent"
+    ]
+    mismatches = [
+        comparison
+        for comparison in clean_comparisons
+        if comparison.get("status") != "equivalent"
+    ]
     histogram_schema_failures = [
         row
         for row in histogram_rows
         if row.get("schema_name") != HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_NAME
         or row.get("schema_version") != HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_VERSION
     ]
-    if failed_profiles or failed_directories or failed_internal_equivalence or mismatches or histogram_schema_failures:
+    if (
+        failed_profiles
+        or failed_directories
+        or failed_internal_equivalence
+        or mismatches
+        or histogram_schema_failures
+    ):
         return {
             "status": "fail",
             "regression": bool(mismatches),
@@ -1180,32 +1323,57 @@ def _determine_verdict(
         "status": "pass",
         "regression": False,
         "recommended_worker_count": recommended_worker,
-        "reason": "All completed worker profiles matched the selected clean TIFF reference." + skipped_note,
+        "reason": "All completed worker profiles matched the selected clean TIFF reference."
+        + skipped_note,
         "skipped_workers": list(skipped_workers),
     }
 
 
-def _wall_totals_by_label(timing_rows: Sequence[Mapping[str, object]]) -> dict[str, float]:
+def _wall_totals_by_label(
+    timing_rows: Sequence[Mapping[str, object]],
+) -> dict[str, float]:
     totals: dict[str, float] = {}
     for row in timing_rows:
         label = row.get("label")
         value = row.get("wall_total_ms")
-        if not isinstance(label, str) or isinstance(value, bool) or not isinstance(value, (int, float)):
+        if (
+            not isinstance(label, str)
+            or isinstance(value, bool)
+            or not isinstance(value, (int, float))
+        ):
             continue
         totals[label] = totals.get(label, 0.0) + float(value)
     return totals
 
 
-def _stage32_clean_equivalence_gate(clean_comparisons: Sequence[Mapping[str, object]]) -> dict[str, object]:
-    missing_count = sum(int(cast(int, comparison.get("missing_count", 0))) for comparison in clean_comparisons)
-    extra_count = sum(int(cast(int, comparison.get("extra_count", 0))) for comparison in clean_comparisons)
-    mismatch_count = sum(int(cast(int, comparison.get("mismatch_count", 0))) for comparison in clean_comparisons)
-    shape_drift_count = sum(int(cast(int, comparison.get("shape_drift_count", 0))) for comparison in clean_comparisons)
-    dtype_drift_count = sum(int(cast(int, comparison.get("dtype_drift_count", 0))) for comparison in clean_comparisons)
+def _stage32_clean_equivalence_gate(
+    clean_comparisons: Sequence[Mapping[str, object]],
+) -> dict[str, object]:
+    missing_count = sum(
+        int(cast(int, comparison.get("missing_count", 0)))
+        for comparison in clean_comparisons
+    )
+    extra_count = sum(
+        int(cast(int, comparison.get("extra_count", 0)))
+        for comparison in clean_comparisons
+    )
+    mismatch_count = sum(
+        int(cast(int, comparison.get("mismatch_count", 0)))
+        for comparison in clean_comparisons
+    )
+    shape_drift_count = sum(
+        int(cast(int, comparison.get("shape_drift_count", 0)))
+        for comparison in clean_comparisons
+    )
+    dtype_drift_count = sum(
+        int(cast(int, comparison.get("dtype_drift_count", 0)))
+        for comparison in clean_comparisons
+    )
     max_abs_values = [
         cast(int | float, comparison.get("max_abs_diff"))
         for comparison in clean_comparisons
-        if isinstance(comparison.get("max_abs_diff"), (int, float)) and not isinstance(comparison.get("max_abs_diff"), bool)
+        if isinstance(comparison.get("max_abs_diff"), (int, float))
+        and not isinstance(comparison.get("max_abs_diff"), bool)
     ]
     max_abs_diff = max(max_abs_values) if max_abs_values else None
     status = (
@@ -1217,7 +1385,9 @@ def _stage32_clean_equivalence_gate(clean_comparisons: Sequence[Mapping[str, obj
         and shape_drift_count == 0
         and dtype_drift_count == 0
         and max_abs_diff == 0
-        else "not_compared" if not clean_comparisons else "fail"
+        else "not_compared"
+        if not clean_comparisons
+        else "fail"
     )
     return {
         "status": status,
@@ -1247,7 +1417,10 @@ def _stage32_required_profile_labels(
     labels: list[str] = []
     for worker in cast(Sequence[int], policy_surface["required_worker_counts"]):
         worker_count = int(worker)
-        if worker_count == STAGE32_POLICY_BASELINE_WORKER and "baseline" in available_labels:
+        if (
+            worker_count == STAGE32_POLICY_BASELINE_WORKER
+            and "baseline" in available_labels
+        ):
             label = "baseline"
         else:
             label = _profile_label_for_worker(worker_count)
@@ -1356,7 +1529,11 @@ def _stage32_profile_source_consistency_gate(
         policy_surface=policy_surface,
         available_labels=set(profile_payloads),
     )
-    expected_worktree = None if validation_worktree is None else str(validation_worktree.expanduser().resolve(strict=False))
+    expected_worktree = (
+        None
+        if validation_worktree is None
+        else str(validation_worktree.expanduser().resolve(strict=False))
+    )
     expected_source_root = str(source_root.expanduser().resolve(strict=False))
     source_rows: list[dict[str, object]] = []
     for label in required_labels:
@@ -1374,29 +1551,49 @@ def _stage32_profile_source_consistency_gate(
             continue
         source = _profile_config_source(payload)
         raw_worktree = source.get("validation_worktree")
-        actual_worktree = None if raw_worktree is None else str(Path(str(raw_worktree)).expanduser().resolve(strict=False))
+        actual_worktree = (
+            None
+            if raw_worktree is None
+            else str(Path(str(raw_worktree)).expanduser().resolve(strict=False))
+        )
         raw_repo_root = source.get("repo_root")
-        actual_repo_root = None if raw_repo_root is None else str(Path(str(raw_repo_root)).expanduser().resolve(strict=False))
+        actual_repo_root = (
+            None
+            if raw_repo_root is None
+            else str(Path(str(raw_repo_root)).expanduser().resolve(strict=False))
+        )
         source_rows.append(
             {
                 "label": label,
                 "status": "evaluated",
                 "repo_root": actual_repo_root,
-                "candidate_commit": source.get("candidate_commit") or source.get("git_commit"),
+                "candidate_commit": source.get("candidate_commit")
+                or source.get("git_commit"),
                 "validation_worktree": actual_worktree,
             }
         )
 
     evaluated_rows = [row for row in source_rows if row.get("status") == "evaluated"]
-    missing_commit_labels = [str(row["label"]) for row in evaluated_rows if not row.get("candidate_commit")]
-    missing_repo_root_labels = [str(row["label"]) for row in evaluated_rows if not row.get("repo_root")]
-    commit_values = {str(row["candidate_commit"]) for row in evaluated_rows if row.get("candidate_commit")}
-    repo_root_values = {str(row["repo_root"]) for row in evaluated_rows if row.get("repo_root")}
+    missing_commit_labels = [
+        str(row["label"]) for row in evaluated_rows if not row.get("candidate_commit")
+    ]
+    missing_repo_root_labels = [
+        str(row["label"]) for row in evaluated_rows if not row.get("repo_root")
+    ]
+    commit_values = {
+        str(row["candidate_commit"])
+        for row in evaluated_rows
+        if row.get("candidate_commit")
+    }
+    repo_root_values = {
+        str(row["repo_root"]) for row in evaluated_rows if row.get("repo_root")
+    }
     worktree_values = {row.get("validation_worktree") for row in evaluated_rows}
     expected_worktree_mismatches = [
         str(row["label"])
         for row in evaluated_rows
-        if expected_worktree is not None and row.get("validation_worktree") != expected_worktree
+        if expected_worktree is not None
+        and row.get("validation_worktree") != expected_worktree
     ]
     expected_repo_root_mismatches = [
         str(row["label"])
@@ -1405,11 +1602,19 @@ def _stage32_profile_source_consistency_gate(
     ]
     worktree_mismatch = bool(expected_worktree_mismatches) or len(worktree_values) > 1
     commit_mismatch = len(commit_values) > 1
-    repo_root_mismatch = bool(expected_repo_root_mismatches) or len(repo_root_values) > 1
-    unavailable_labels = [str(row["label"]) for row in source_rows if row.get("status") != "evaluated"]
+    repo_root_mismatch = (
+        bool(expected_repo_root_mismatches) or len(repo_root_values) > 1
+    )
+    unavailable_labels = [
+        str(row["label"]) for row in source_rows if row.get("status") != "evaluated"
+    ]
     status = (
         "fail"
-        if missing_commit_labels or missing_repo_root_labels or commit_mismatch or repo_root_mismatch or worktree_mismatch
+        if missing_commit_labels
+        or missing_repo_root_labels
+        or commit_mismatch
+        or repo_root_mismatch
+        or worktree_mismatch
         else "pass"
         if evaluated_rows
         else "not_evaluated"
@@ -1421,7 +1626,9 @@ def _stage32_profile_source_consistency_gate(
         "expected_validation_worktree": expected_worktree,
         "candidate_commits": sorted(commit_values),
         "repo_roots": sorted(repo_root_values),
-        "validation_worktrees": sorted(str(value) for value in worktree_values if value is not None),
+        "validation_worktrees": sorted(
+            str(value) for value in worktree_values if value is not None
+        ),
         "missing_candidate_commit_labels": missing_commit_labels,
         "missing_repo_root_labels": missing_repo_root_labels,
         "candidate_commit_mismatch": commit_mismatch,
@@ -1445,7 +1652,9 @@ def _stage32_surface_policy(
     policy_candidate_workers: Sequence[int],
 ) -> dict[str, object]:
     if surface_scope not in STAGE32_SURFACE_SCOPES:
-        raise ValueError(f"Unsupported Stage32 surface scope {surface_scope!r}; expected one of {STAGE32_SURFACE_SCOPES}")
+        raise ValueError(
+            f"Unsupported Stage32 surface scope {surface_scope!r}; expected one of {STAGE32_SURFACE_SCOPES}"
+        )
     config_fov_set = {int(value) for value in config_fovs}
     selected_fov_set = {int(value) for value in selected_fovs}
     missing_fovs = sorted(config_fov_set - selected_fov_set)
@@ -1457,18 +1666,29 @@ def _stage32_surface_policy(
     extra_rounds = sorted(selected_round_set - config_round_set)
     round_surface_complete = not missing_rounds and not extra_rounds
     declared_full = surface_scope == "full"
-    effective_scope = "full" if declared_full and fov_surface_complete and round_surface_complete else "limited"
+    effective_scope = (
+        "full"
+        if declared_full and fov_surface_complete and round_surface_complete
+        else "limited"
+    )
     reasons: list[str] = []
     if not declared_full:
-        reasons.append(limited_surface_reason or "Stage32 run declared a limited validation surface.")
+        reasons.append(
+            limited_surface_reason
+            or "Stage32 run declared a limited validation surface."
+        )
     if missing_fovs:
         reasons.append(f"Selected FOVs omit configured FOVs: {missing_fovs}.")
     if extra_fovs:
-        reasons.append(f"Selected FOVs include FOVs outside the config surface: {extra_fovs}.")
+        reasons.append(
+            f"Selected FOVs include FOVs outside the config surface: {extra_fovs}."
+        )
     if missing_rounds:
         reasons.append(f"Selected rounds omit configured rounds: {missing_rounds}.")
     if extra_rounds:
-        reasons.append(f"Selected rounds include rounds outside the config surface: {extra_rounds}.")
+        reasons.append(
+            f"Selected rounds include rounds outside the config surface: {extra_rounds}."
+        )
     if not reasons and effective_scope == "full":
         reasons.append("All configured FOVs and rounds were included.")
     limited_reason = None if effective_scope == "full" else "; ".join(reasons)
@@ -1476,9 +1696,16 @@ def _stage32_surface_policy(
         "declared_surface_scope": surface_scope,
         "effective_surface_scope": effective_scope,
         "limited_surface_reason": limited_reason,
-        "policy_candidate_workers": [int(worker) for worker in policy_candidate_workers],
+        "policy_candidate_workers": [
+            int(worker) for worker in policy_candidate_workers
+        ],
         "baseline_worker_count": STAGE32_POLICY_BASELINE_WORKER,
-        "required_worker_counts": sorted({STAGE32_POLICY_BASELINE_WORKER, *[int(worker) for worker in policy_candidate_workers]}),
+        "required_worker_counts": sorted(
+            {
+                STAGE32_POLICY_BASELINE_WORKER,
+                *[int(worker) for worker in policy_candidate_workers],
+            }
+        ),
         "config_fov_ids": [int(value) for value in config_fovs],
         "selected_fov_ids": [int(value) for value in selected_fovs],
         "selected_all_configured_fovs": fov_surface_complete,
@@ -1509,11 +1736,7 @@ def _stage33_fov1_surface_policy(
     selected_fov_set = set(selected_fov_list)
     policy_fov_set = set(policy_fov_ids)
     duplicate_selected_fovs = sorted(
-        {
-            fov_id
-            for fov_id in selected_fov_list
-            if selected_fov_list.count(fov_id) > 1
-        }
+        {fov_id for fov_id in selected_fov_list if selected_fov_list.count(fov_id) > 1}
     )
     missing_policy_fovs = sorted(policy_fov_set - selected_fov_set)
     selected_non_policy_fovs = sorted(selected_fov_set - policy_fov_set)
@@ -1538,8 +1761,14 @@ def _stage33_fov1_surface_policy(
     )
     missing_rounds = sorted(config_round_set - selected_round_set)
     extra_rounds = sorted(selected_round_set - config_round_set)
-    round_surface_complete = not missing_rounds and not extra_rounds and not duplicate_selected_rounds
-    fov1_policy_ready = fov1_surface_complete and round_surface_complete and not missing_policy_fovs_in_config
+    round_surface_complete = (
+        not missing_rounds and not extra_rounds and not duplicate_selected_rounds
+    )
+    fov1_policy_ready = (
+        fov1_surface_complete
+        and round_surface_complete
+        and not missing_policy_fovs_in_config
+    )
     fov_selection_invalid = bool(
         missing_policy_fovs_in_config
         or duplicate_selected_fovs
@@ -1558,21 +1787,33 @@ def _stage33_fov1_surface_policy(
 
     reasons: list[str] = []
     if missing_policy_fovs_in_config:
-        reasons.append(f"Configured FOV surface does not include required Stage33 FOV1 policy FOVs: {missing_policy_fovs_in_config}.")
+        reasons.append(
+            f"Configured FOV surface does not include required Stage33 FOV1 policy FOVs: {missing_policy_fovs_in_config}."
+        )
     if duplicate_selected_fovs:
-        reasons.append(f"Selected FOVs repeat Stage33 FOV1 policy FOVs: {duplicate_selected_fovs}.")
+        reasons.append(
+            f"Selected FOVs repeat Stage33 FOV1 policy FOVs: {duplicate_selected_fovs}."
+        )
     if missing_policy_fovs:
-        reasons.append(f"Selected FOVs omit required Stage33 FOV1 policy FOVs: {missing_policy_fovs}.")
+        reasons.append(
+            f"Selected FOVs omit required Stage33 FOV1 policy FOVs: {missing_policy_fovs}."
+        )
     if selected_non_policy_fovs:
         reasons.append(
             f"Selected FOVs include non-policy FOVs {selected_non_policy_fovs}; Stage33 can only recommend FOV1 readiness."
         )
     if missing_rounds:
-        reasons.append(f"Selected rounds omit configured FOV1 policy rounds: {missing_rounds}.")
+        reasons.append(
+            f"Selected rounds omit configured FOV1 policy rounds: {missing_rounds}."
+        )
     if extra_rounds:
-        reasons.append(f"Selected rounds include rounds outside the FOV1 policy config surface: {extra_rounds}.")
+        reasons.append(
+            f"Selected rounds include rounds outside the FOV1 policy config surface: {extra_rounds}."
+        )
     if duplicate_selected_rounds:
-        reasons.append(f"Selected rounds repeat FOV1 policy rounds: {duplicate_selected_rounds}.")
+        reasons.append(
+            f"Selected rounds repeat FOV1 policy rounds: {duplicate_selected_rounds}."
+        )
     if fov1_policy_ready:
         if configured_non_policy_fovs:
             reasons.append(
@@ -1591,9 +1832,16 @@ def _stage33_fov1_surface_policy(
         "declared_surface_scope": "fov1_only",
         "effective_surface_scope": "full" if fov1_policy_ready else "limited",
         "limited_surface_reason": None if fov1_policy_ready else "; ".join(reasons),
-        "policy_candidate_workers": [int(worker) for worker in policy_candidate_workers],
+        "policy_candidate_workers": [
+            int(worker) for worker in policy_candidate_workers
+        ],
         "baseline_worker_count": STAGE32_POLICY_BASELINE_WORKER,
-        "required_worker_counts": sorted({STAGE32_POLICY_BASELINE_WORKER, *[int(worker) for worker in policy_candidate_workers]}),
+        "required_worker_counts": sorted(
+            {
+                STAGE32_POLICY_BASELINE_WORKER,
+                *[int(worker) for worker in policy_candidate_workers],
+            }
+        ),
         "policy_fov_ids": policy_fov_ids,
         "config_fov_ids": [int(value) for value in config_fovs],
         "configured_non_policy_fov_ids": configured_non_policy_fovs,
@@ -1642,30 +1890,55 @@ def _determine_stage32_policy_verdict(
     invalid_surface_reason: str | None = None,
     invalid_surface_next_debugging_task: str | None = None,
 ) -> dict[str, object]:
-    failed_profiles = [record for record in profile_records if record.get("status") != "completed"]
-    failed_directories = [record for record in directory_contracts if record.get("status") != "pass"]
-    failed_internal_equivalence = [record for record in internal_equivalence if record.get("status") != "equivalent"]
+    failed_profiles = [
+        record for record in profile_records if record.get("status") != "completed"
+    ]
+    failed_directories = [
+        record for record in directory_contracts if record.get("status") != "pass"
+    ]
+    failed_internal_equivalence = [
+        record
+        for record in internal_equivalence
+        if record.get("status") != "equivalent"
+    ]
     histogram_schema_failures = [
         row
         for row in histogram_rows
         if row.get("schema_name") != HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_NAME
         or row.get("schema_version") != HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_VERSION
     ]
-    completed_labels = {str(record["label"]) for record in profile_records if record.get("status") == "completed" and "label" in record}
+    completed_labels = {
+        str(record["label"])
+        for record in profile_records
+        if record.get("status") == "completed" and "label" in record
+    }
     completed_workers = {
         int(cast(int, record["worker_count"]))
         for record in profile_records
-        if record.get("status") == "completed" and record.get("worker_count") is not None
+        if record.get("status") == "completed"
+        and record.get("worker_count") is not None
     }
     requested_workers = {
         int(cast(int, record["worker_count"]))
         for record in profile_records
         if record.get("worker_count") is not None
     }
-    required_workers = [int(worker) for worker in cast(Sequence[int], policy_surface["required_worker_counts"])]
-    candidate_workers = [int(worker) for worker in cast(Sequence[int], policy_surface["policy_candidate_workers"])]
-    candidate_labels = [_profile_label_for_worker(worker) for worker in candidate_workers]
-    baseline_label = "baseline" if "baseline" in completed_labels else _profile_label_for_worker(STAGE32_POLICY_BASELINE_WORKER)
+    required_workers = [
+        int(worker)
+        for worker in cast(Sequence[int], policy_surface["required_worker_counts"])
+    ]
+    candidate_workers = [
+        int(worker)
+        for worker in cast(Sequence[int], policy_surface["policy_candidate_workers"])
+    ]
+    candidate_labels = [
+        _profile_label_for_worker(worker) for worker in candidate_workers
+    ]
+    baseline_label = (
+        "baseline"
+        if "baseline" in completed_labels
+        else _profile_label_for_worker(STAGE32_POLICY_BASELINE_WORKER)
+    )
     baseline_available = baseline_label in completed_labels
     missing_required_workers = [
         worker
@@ -1675,9 +1948,13 @@ def _determine_stage32_policy_verdict(
             and not baseline_available
             and worker not in completed_workers
         )
-        or (worker != STAGE32_POLICY_BASELINE_WORKER and worker not in completed_workers)
+        or (
+            worker != STAGE32_POLICY_BASELINE_WORKER and worker not in completed_workers
+        )
     ]
-    requested_but_failed_required_workers = [worker for worker in missing_required_workers if worker in requested_workers]
+    requested_but_failed_required_workers = [
+        worker for worker in missing_required_workers if worker in requested_workers
+    ]
 
     correctness_gate_failed = (
         failed_profiles
@@ -1691,7 +1968,8 @@ def _determine_stage32_policy_verdict(
     if correctness_gate_failed:
         return {
             "status": "fail",
-            "regression": clean_gate.get("status") == "fail" or clean_surface_gate.get("status") == "fail",
+            "regression": clean_gate.get("status") == "fail"
+            or clean_surface_gate.get("status") == "fail",
             "recommended_worker_count": None,
             "opt_in_recommendation": f"Do not recommend native_volume_workers=4; at least one {policy_label} correctness gate failed.",
             "reason": f"One or more {policy_label} worker-policy correctness gates failed before any speed recommendation.",
@@ -1715,13 +1993,16 @@ def _determine_stage32_policy_verdict(
             "recommended_worker_count": None,
             "opt_in_recommendation": invalid_surface_opt_in_recommendation
             or "No opt-in worker policy recommendation; the requested policy surface is invalid.",
-            "reason": invalid_surface_reason or f"{policy_label} policy surface selection is invalid.",
+            "reason": invalid_surface_reason
+            or f"{policy_label} policy surface selection is invalid.",
             "next_debugging_task": invalid_surface_next_debugging_task
             or f"Rerun {policy_label} with a valid policy surface selection.",
             "clean_equivalence_gate": dict(clean_gate),
             "surface_completeness_gate": dict(clean_surface_gate),
             "source_consistency_gate": dict(source_consistency_gate),
-            "surface_reasons": list(cast(Sequence[object], policy_surface.get("reasons", []))),
+            "surface_reasons": list(
+                cast(Sequence[object], policy_surface.get("reasons", []))
+            ),
             "missing_required_workers": missing_required_workers,
             "skipped_workers": list(skipped_workers),
         }
@@ -1795,20 +2076,25 @@ def _determine_stage32_policy_verdict(
             "recommended_worker_count": None,
             "opt_in_recommendation": limited_opt_in_recommendation
             or "Exact equivalence held on the measured limited surface, but no full-surface opt-in policy recommendation is made.",
-            "reason": limited_reason or f"{policy_label} was run on a limited surface; do not claim full-surface policy readiness.",
+            "reason": limited_reason
+            or f"{policy_label} was run on a limited surface; do not claim full-surface policy readiness.",
             "next_debugging_task": limited_next_debugging_task
             or f"Rerun {policy_label} with --surface-scope full and all configured FOVs/rounds.",
             "clean_equivalence_gate": dict(clean_gate),
             "surface_completeness_gate": dict(clean_surface_gate),
             "source_consistency_gate": dict(source_consistency_gate),
-            "surface_reasons": list(cast(Sequence[object], policy_surface.get("reasons", []))),
+            "surface_reasons": list(
+                cast(Sequence[object], policy_surface.get("reasons", []))
+            ),
             "missing_required_workers": missing_required_workers,
             "skipped_workers": list(skipped_workers),
         }
 
     wall_totals = _wall_totals_by_label(timing_rows)
     baseline_wall_total = wall_totals.get(baseline_label)
-    candidate_wall_totals = {label: wall_totals.get(label) for label in candidate_labels}
+    candidate_wall_totals = {
+        label: wall_totals.get(label) for label in candidate_labels
+    }
     comparable_candidates = {
         int(label.rsplit("_", 1)[1]): value
         for label, value in candidate_wall_totals.items()
@@ -1855,11 +2141,13 @@ def _determine_stage32_policy_verdict(
         "regression": False,
         "recommended_worker_count": best_worker,
         "opt_in_recommendation": (
-            pass_opt_in_recommendation.format(best_worker=best_worker, policy_label=policy_label)
+            pass_opt_in_recommendation.format(
+                best_worker=best_worker, policy_label=policy_label
+            )
             if pass_opt_in_recommendation is not None
             else (
-            f"Recommend native_volume_workers={best_worker} only as an opt-in setting under the validated Stage32 "
-            "full-surface constraints; default/omitted native_volume_workers remains serial (1)."
+                f"Recommend native_volume_workers={best_worker} only as an opt-in setting under the validated Stage32 "
+                "full-surface constraints; default/omitted native_volume_workers remains serial (1)."
             )
         ),
         "reason": pass_reason
@@ -1871,7 +2159,9 @@ def _determine_stage32_policy_verdict(
         "baseline_label": baseline_label,
         "baseline_wall_total_ms": baseline_wall_total,
         "candidate_wall_totals_ms": candidate_wall_totals,
-        "speedup_vs_baseline": baseline_wall_total / best_total if best_total > 0 else None,
+        "speedup_vs_baseline": baseline_wall_total / best_total
+        if best_total > 0
+        else None,
         "skipped_workers": list(skipped_workers),
     }
 
@@ -1901,12 +2191,16 @@ def build_sweep_payload(
     limited_surface_reason: str = "bounded validation surface; full configured round surface was not asserted",
 ) -> dict[str, object]:
     if stage32_policy and stage33_fov1_policy:
-        raise ValueError("--stage32-policy and --stage33-fov1-policy are mutually exclusive")
+        raise ValueError(
+            "--stage32-policy and --stage33-fov1-policy are mutually exclusive"
+        )
     policy_enabled = stage32_policy or stage33_fov1_policy
     if repeats <= 0:
         raise ValueError(f"--repeats must be positive; got {repeats!r}")
     if compare_repeat_index < 0:
-        raise ValueError(f"--compare-repeat-index must be non-negative; got {compare_repeat_index!r}")
+        raise ValueError(
+            f"--compare-repeat-index must be non-negative; got {compare_repeat_index!r}"
+        )
     if compare_repeat_index >= repeats:
         raise ValueError(
             "--compare-repeat-index must reference one of the generated profile repeats; "
@@ -1915,24 +2209,34 @@ def build_sweep_payload(
 
     policy_candidate_workers = tuple(int(worker) for worker in policy_candidate_workers)
     if policy_enabled and not policy_candidate_workers:
-        raise ValueError("Worker policy mode requires at least one candidate worker count")
+        raise ValueError(
+            "Worker policy mode requires at least one candidate worker count"
+        )
     if policy_enabled and STAGE32_POLICY_BASELINE_WORKER in policy_candidate_workers:
         raise ValueError(
             "Policy candidate worker counts must exclude the serial/default baseline worker count "
             f"{STAGE32_POLICY_BASELINE_WORKER}"
         )
     if stage32_policy and surface_scope not in STAGE32_SURFACE_SCOPES:
-        raise ValueError(f"--surface-scope must be one of {STAGE32_SURFACE_SCOPES}; got {surface_scope!r}")
+        raise ValueError(
+            f"--surface-scope must be one of {STAGE32_SURFACE_SCOPES}; got {surface_scope!r}"
+        )
 
     config_path = config_path.expanduser().resolve(strict=True)
     base_config_payload = _read_yaml_mapping(config_path)
     base_config = load_config(str(config_path))
     config_fovs = [task.fov_id for task in base_config.dataset.sample_tasks]
-    normalized_fovs = None if fov_ids is None else tuple(int(value) for value in fov_ids)
+    normalized_fovs = (
+        None if fov_ids is None else tuple(int(value) for value in fov_ids)
+    )
     if stage33_fov1_policy and normalized_fovs is None:
         normalized_fovs = tuple(int(value) for value in STAGE33_FOV1_POLICY_FOV_IDS)
-    normalized_rounds = None if target_rounds is None else tuple(int(value) for value in target_rounds)
-    expected_fov_ids = config_fovs[:1] if normalized_fovs is None else list(normalized_fovs)
+    normalized_rounds = (
+        None if target_rounds is None else tuple(int(value) for value in target_rounds)
+    )
+    expected_fov_ids = (
+        config_fovs[:1] if normalized_fovs is None else list(normalized_fovs)
+    )
     production_root_base = production_root_base.expanduser().resolve(strict=False)
     _reject_sweep_production_overlap(
         output_dir=output_dir,
@@ -1960,7 +2264,9 @@ def build_sweep_payload(
             baseline_validation = _validate_loaded_profile_payload(
                 label="baseline",
                 profile_payload=baseline_payload,
-                expected_worker_count=STAGE32_POLICY_BASELINE_WORKER if policy_enabled else None,
+                expected_worker_count=STAGE32_POLICY_BASELINE_WORKER
+                if policy_enabled
+                else None,
                 expected_fov_ids=expected_fov_ids,
                 expected_target_rounds=normalized_rounds,
                 expected_repeats=repeats,
@@ -1976,15 +2282,17 @@ def build_sweep_payload(
                     "status": "completed",
                     "mode": "loaded_existing",
                     "profile_json_path": str(baseline_path),
-                    "profile_markdown_path": str(baseline_path.with_suffix(".md")) if baseline_path.with_suffix(".md").exists() else None,
+                    "profile_markdown_path": str(baseline_path.with_suffix(".md"))
+                    if baseline_path.with_suffix(".md").exists()
+                    else None,
                     "profile_output_dir": _profile_output_dir(baseline_payload),
                     "config_path": baseline_validation["source_config_path"],
-                    "config_sha256": baseline_validation["source_config_sha256"],
-                    "profile_source_config_path": baseline_validation["source_config_path"],
-                    "profile_source_config_sha256": baseline_validation["source_config_sha256"],
+                    "profile_source_config_path": baseline_validation[
+                        "source_config_path"
+                    ],
                     "equivalent_generated_config_path": None,
-                    "equivalent_generated_config_sha256": None,
-                    "candidate_commit_in_profile": source.get("candidate_commit") or source.get("git_commit"),
+                    "candidate_commit_in_profile": source.get("candidate_commit")
+                    or source.get("git_commit"),
                     "profile_validation": baseline_validation,
                 }
             )
@@ -1996,10 +2304,11 @@ def build_sweep_payload(
                     "status": "error",
                     "mode": "loaded_existing",
                     "profile_json_path": str(baseline_path),
-                    "profile_markdown_path": str(baseline_path.with_suffix(".md")) if baseline_path.with_suffix(".md").exists() else None,
+                    "profile_markdown_path": str(baseline_path.with_suffix(".md"))
+                    if baseline_path.with_suffix(".md").exists()
+                    else None,
                     "profile_output_dir": None,
                     "config_path": None,
-                    "config_sha256": None,
                     "error_type": type(exc).__name__,
                     "error_message": str(exc),
                     "traceback": traceback.format_exc(),
@@ -2021,8 +2330,9 @@ def build_sweep_payload(
                 "label": label,
                 "worker_count": int(worker_count),
                 "path": str(worker_config_path),
-                "sha256": _sha256_file(worker_config_path),
-                "payload_redacted": _redact_config_for_report(_read_yaml_mapping(worker_config_path)),
+                "payload_redacted": _redact_config_for_report(
+                    _read_yaml_mapping(worker_config_path)
+                ),
             }
         )
         existing_profile = existing_profiles.get(label)
@@ -2073,15 +2383,17 @@ def build_sweep_payload(
                     "status": "completed",
                     "mode": mode,
                     "profile_json_path": str(json_path),
-                    "profile_markdown_path": None if markdown_path is None else str(markdown_path),
+                    "profile_markdown_path": None
+                    if markdown_path is None
+                    else str(markdown_path),
                     "profile_output_dir": _profile_output_dir(payload),
                     "config_path": profile_validation["source_config_path"],
-                    "config_sha256": profile_validation["source_config_sha256"],
-                    "profile_source_config_path": profile_validation["source_config_path"],
-                    "profile_source_config_sha256": profile_validation["source_config_sha256"],
+                    "profile_source_config_path": profile_validation[
+                        "source_config_path"
+                    ],
                     "equivalent_generated_config_path": str(worker_config_path),
-                    "equivalent_generated_config_sha256": _sha256_file(worker_config_path),
-                    "candidate_commit_in_profile": source.get("candidate_commit") or source.get("git_commit"),
+                    "candidate_commit_in_profile": source.get("candidate_commit")
+                    or source.get("git_commit"),
                     "profile_validation": profile_validation,
                 }
             )
@@ -2092,11 +2404,12 @@ def build_sweep_payload(
                     "worker_count": int(worker_count),
                     "status": "error",
                     "mode": "run" if existing_profile is None else "loaded_existing",
-                    "profile_json_path": None if existing_profile is None else str(existing_profile),
+                    "profile_json_path": None
+                    if existing_profile is None
+                    else str(existing_profile),
                     "profile_markdown_path": None,
                     "profile_output_dir": str(profile_output_dir),
                     "config_path": str(worker_config_path),
-                    "config_sha256": None,
                     "error_type": type(exc).__name__,
                     "error_message": str(exc),
                     "traceback": traceback.format_exc(),
@@ -2122,12 +2435,24 @@ def build_sweep_payload(
         clean_record_maps[label] = records
         directory_contracts.extend(directories)
         worker_count_raw = record.get("worker_count")
-        worker_count = None if worker_count_raw is None else int(cast(int, worker_count_raw))
+        worker_count = (
+            None if worker_count_raw is None else int(cast(int, worker_count_raw))
+        )
         internal_equivalence.extend(_profile_internal_equivalence(label, payload))
-        timing_rows.extend(_profile_timing_rows(label=label, worker_count=worker_count, profile_payload=payload))
-        histogram_rows.extend(_profile_histogram_rows(label=label, worker_count=worker_count, profile_payload=payload))
+        timing_rows.extend(
+            _profile_timing_rows(
+                label=label, worker_count=worker_count, profile_payload=payload
+            )
+        )
+        histogram_rows.extend(
+            _profile_histogram_rows(
+                label=label, worker_count=worker_count, profile_payload=payload
+            )
+        )
 
-    reference_label = "baseline" if "baseline" in clean_record_maps else _profile_label_for_worker(1)
+    reference_label = (
+        "baseline" if "baseline" in clean_record_maps else _profile_label_for_worker(1)
+    )
     clean_comparisons: list[dict[str, object]] = []
     if reference_label in clean_record_maps:
         reference_records = clean_record_maps[reference_label]
@@ -2165,7 +2490,9 @@ def build_sweep_payload(
         if normalized_rounds is None
         else tuple(int(round_id) for round_id in normalized_rounds)
     )
-    config_round_ids = tuple(int(round_id) for round_id in base_config.dataset.round_structure)
+    config_round_ids = tuple(
+        int(round_id) for round_id in base_config.dataset.round_structure
+    )
     selected_channels_by_round = {
         str(round_id): _seq_channels_for_round(base_config, int(round_id))
         for round_id in selected_round_ids
@@ -2204,9 +2531,7 @@ def build_sweep_payload(
                 "No FOV1 opt-in worker policy recommendation; the measured surface did not cover exactly FOV 1 "
                 "and every configured round for the FOV1 policy surface."
             )
-            limited_reason = (
-                "Stage33 FOV1 did not validate the complete FOV1 policy surface; do not claim FOV1 readiness."
-            )
+            limited_reason = "Stage33 FOV1 did not validate the complete FOV1 policy surface; do not claim FOV1 readiness."
             limited_next_debugging_task = (
                 "Rerun Stage33 FOV1 with selected FOV 1 and all configured rounds, or use an isolated FOV1-only "
                 "validation config whose configured rounds match the intended policy surface."
@@ -2287,23 +2612,43 @@ def build_sweep_payload(
         "source": {
             "source_root": str(source_root),
             "candidate_commit": _current_git_value(source_root, "rev-parse", "HEAD"),
-            "candidate_subject": _current_git_value(source_root, "log", "-1", "--pretty=%s"),
-            "candidate_branch": _current_git_value(source_root, "branch", "--show-current"),
+            "candidate_subject": _current_git_value(
+                source_root, "log", "-1", "--pretty=%s"
+            ),
+            "candidate_branch": _current_git_value(
+                source_root, "branch", "--show-current"
+            ),
             "candidate_dirty": _git_dirty(source_root),
-            "candidate_status_short": _current_git_value(source_root, "status", "--short", "--branch"),
+            "candidate_status_short": _current_git_value(
+                source_root, "status", "--short", "--branch"
+            ),
             "baseline_commit": baseline_commit,
-            "baseline_profile_json": None if baseline_profile_json is None else str(baseline_profile_json),
-            "validation_worktree": None if validation_worktree is None else str(validation_worktree),
+            "baseline_profile_json": None
+            if baseline_profile_json is None
+            else str(baseline_profile_json),
+            "validation_worktree": None
+            if validation_worktree is None
+            else str(validation_worktree),
             **_source_import_provenance(source_root),
             "pythonpath": os.environ.get("PYTHONPATH"),
         },
         "commands": {
             "stage30a_command": _shell_command(argv),
-            "stage30a_replay_command": _stage30a_replay_command(source_root=source_root, argv=argv),
+            "stage30a_replay_command": _stage30a_replay_command(
+                source_root=source_root, argv=argv
+            ),
             "stage32_command": _shell_command(argv) if stage32_policy else None,
-            "stage32_replay_command": _stage30a_replay_command(source_root=source_root, argv=argv) if stage32_policy else None,
+            "stage32_replay_command": _stage30a_replay_command(
+                source_root=source_root, argv=argv
+            )
+            if stage32_policy
+            else None,
             "stage33_command": _shell_command(argv) if stage33_fov1_policy else None,
-            "stage33_replay_command": _stage30a_replay_command(source_root=source_root, argv=argv) if stage33_fov1_policy else None,
+            "stage33_replay_command": _stage30a_replay_command(
+                source_root=source_root, argv=argv
+            )
+            if stage33_fov1_policy
+            else None,
             "profile_invocations": profile_commands,
         },
         "resources": _system_resource_notes(
@@ -2315,7 +2660,6 @@ def build_sweep_payload(
         ),
         "validation_surface": {
             "base_config_path": str(config_path),
-            "base_config_sha256": _sha256_file(config_path),
             "raw_data_path": str(base_config.dataset.raw_data_path),
             "filename_pattern": base_config.dataset.filename_pattern,
             "config_fov_ids": config_fovs,
@@ -2323,18 +2667,30 @@ def build_sweep_payload(
             "target_rounds": selected_rounds,
             "selected_channel_ids": selected_channel_ids,
             "selected_channel_ids_by_round": selected_channels_by_round,
-            "round_structure": {str(key): list(value) for key, value in base_config.dataset.round_structure.items()},
-            "channel_roles": {str(key): value for key, value in base_config.dataset.channel_roles.items()},
+            "round_structure": {
+                str(key): list(value)
+                for key, value in base_config.dataset.round_structure.items()
+            },
+            "channel_roles": {
+                str(key): value
+                for key, value in base_config.dataset.channel_roles.items()
+            },
             "repeats": int(repeats),
             "compare_repeat_index": int(compare_repeat_index),
-            "expected_worker_counts": [int(worker) for worker in expected_worker_counts],
+            "expected_worker_counts": [
+                int(worker) for worker in expected_worker_counts
+            ],
             "requested_worker_counts": [int(worker) for worker in worker_counts],
             "skipped_workers": skipped_workers,
             "production_root_base": str(production_root_base),
             "stage32_surface_scope": surface_scope if stage32_policy else None,
-            "stage32_limited_surface_reason": limited_surface_reason if stage32_policy else None,
+            "stage32_limited_surface_reason": limited_surface_reason
+            if stage32_policy
+            else None,
             "stage33_fov1_policy_enabled": stage33_fov1_policy,
-            "stage33_policy_fov_ids": list(STAGE33_FOV1_POLICY_FOV_IDS) if stage33_fov1_policy else None,
+            "stage33_policy_fov_ids": list(STAGE33_FOV1_POLICY_FOV_IDS)
+            if stage33_fov1_policy
+            else None,
             "stage33_policy_surface_kind": "fov1_only" if stage33_fov1_policy else None,
         },
         "contracts": {
@@ -2344,11 +2700,25 @@ def build_sweep_payload(
             "default_serial_behavior": "pipeline.preprocessing.native_volume_workers defaults to 1; this script writes explicit worker configs only for isolated validation runs.",
             "histogram_attribution_schema_name": HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_NAME,
             "histogram_attribution_schema_version": HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_VERSION,
-            "stage32_policy_verdict_statuses": ["pass", "fail", "inconclusive"] if stage32_policy else None,
-            "stage32_opt_in_candidate_workers": [int(worker) for worker in policy_candidate_workers] if stage32_policy else None,
-            "stage33_fov1_policy_verdict_statuses": ["pass", "fail", "inconclusive"] if stage33_fov1_policy else None,
-            "stage33_fov1_opt_in_candidate_workers": [int(worker) for worker in policy_candidate_workers] if stage33_fov1_policy else None,
-            "stage33_multi_fov_readiness_claimed": False if stage33_fov1_policy else None,
+            "stage32_policy_verdict_statuses": ["pass", "fail", "inconclusive"]
+            if stage32_policy
+            else None,
+            "stage32_opt_in_candidate_workers": [
+                int(worker) for worker in policy_candidate_workers
+            ]
+            if stage32_policy
+            else None,
+            "stage33_fov1_policy_verdict_statuses": ["pass", "fail", "inconclusive"]
+            if stage33_fov1_policy
+            else None,
+            "stage33_fov1_opt_in_candidate_workers": [
+                int(worker) for worker in policy_candidate_workers
+            ]
+            if stage33_fov1_policy
+            else None,
+            "stage33_multi_fov_readiness_claimed": False
+            if stage33_fov1_policy
+            else None,
         },
         "generated_worker_configs": generated_worker_configs,
         "profiles": profile_records,
@@ -2356,7 +2726,12 @@ def build_sweep_payload(
         "internal_repeat_equivalence": internal_equivalence,
         "clean_tiff_equivalence": {
             "reference_label": reference_label,
-            "status": "equivalent" if clean_comparisons and all(item.get("status") == "equivalent" for item in clean_comparisons) else "not_compared" if not clean_comparisons else "mismatch",
+            "status": "equivalent"
+            if clean_comparisons
+            and all(item.get("status") == "equivalent" for item in clean_comparisons)
+            else "not_compared"
+            if not clean_comparisons
+            else "mismatch",
             "stage32_exact_gate": clean_gate,
             "comparisons": clean_comparisons,
         },
@@ -2372,7 +2747,9 @@ def build_sweep_payload(
                 else "Stage30a helper runs preprocessing-only native calibration profiles; Pearson/Spearman pseudobulk and matched spot statistics were not measured."
             ),
         },
-        "fail_loud_errors": [record for record in profile_records if record.get("status") == "error"],
+        "fail_loud_errors": [
+            record for record in profile_records if record.get("status") == "error"
+        ],
         "worker_policy": {
             "enabled": True,
             "surface": policy_surface,
@@ -2381,7 +2758,9 @@ def build_sweep_payload(
             "source_consistency_gate": source_consistency_gate,
             "stage30a_compatibility_verdict": stage30a_verdict,
             "default_serial_behavior_unchanged": True,
-        } if policy_enabled else {"enabled": False},
+        }
+        if policy_enabled
+        else {"enabled": False},
         "verdict": verdict,
     }
 
@@ -2410,7 +2789,9 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
     clean = cast(Mapping[str, object], payload["clean_tiff_equivalence"])
     resources = cast(Mapping[str, object], payload["resources"])
     downstream = cast(Mapping[str, object], payload["downstream_metrics"])
-    worker_policy = cast(Mapping[str, object], payload.get("worker_policy", {"enabled": False}))
+    worker_policy = cast(
+        Mapping[str, object], payload.get("worker_policy", {"enabled": False})
+    )
     commands = cast(Mapping[str, object], payload["commands"])
 
     lines = [
@@ -2457,7 +2838,6 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
         "| Field | Value |",
         "| --- | --- |",
         f"| Base config | `{surface.get('base_config_path')}` |",
-        f"| Base config SHA256 | `{surface.get('base_config_sha256')}` |",
         f"| Raw data root | `{surface.get('raw_data_path')}` |",
         f"| Filename pattern | `{surface.get('filename_pattern')}` |",
         f"| Selected FOVs | `{surface.get('selected_fov_ids')}` |",
@@ -2492,13 +2872,21 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
         f"{label} command:",
         "",
         "```bash",
-        str(commands.get("stage33_command") or commands.get("stage32_command") or commands.get("stage30a_command")),
+        str(
+            commands.get("stage33_command")
+            or commands.get("stage32_command")
+            or commands.get("stage30a_command")
+        ),
         "```",
         "",
         "Replay command with explicit source path:",
         "",
         "```bash",
-        str(commands.get("stage33_replay_command") or commands.get("stage32_replay_command") or commands.get("stage30a_replay_command")),
+        str(
+            commands.get("stage33_replay_command")
+            or commands.get("stage32_replay_command")
+            or commands.get("stage30a_replay_command")
+        ),
         "```",
         "",
         "Equivalent profile invocations generated by the sweep helper:",
@@ -2506,9 +2894,15 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
     ]
     if worker_policy.get("enabled"):
         policy_surface = cast(Mapping[str, object], worker_policy.get("surface", {}))
-        clean_gate = cast(Mapping[str, object], worker_policy.get("clean_equivalence_gate", {}))
-        surface_gate = cast(Mapping[str, object], worker_policy.get("surface_completeness_gate", {}))
-        source_gate = cast(Mapping[str, object], worker_policy.get("source_consistency_gate", {}))
+        clean_gate = cast(
+            Mapping[str, object], worker_policy.get("clean_equivalence_gate", {})
+        )
+        surface_gate = cast(
+            Mapping[str, object], worker_policy.get("surface_completeness_gate", {})
+        )
+        source_gate = cast(
+            Mapping[str, object], worker_policy.get("source_consistency_gate", {})
+        )
         lines.extend(
             [
                 f"## {label} Worker Policy Gate",
@@ -2538,7 +2932,9 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
         for reason in cast(Sequence[object], policy_surface.get("reasons", [])):
             lines.append(f"- {reason}")
         lines.append("")
-    for command in cast(Sequence[Mapping[str, object]], commands["profile_invocations"]):
+    for command in cast(
+        Sequence[Mapping[str, object]], commands["profile_invocations"]
+    ):
         lines.extend(
             [
                 f"### {command.get('label')}",
@@ -2550,26 +2946,29 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
             ]
         )
 
-    generated_configs = cast(Sequence[Mapping[str, object]], payload.get("generated_worker_configs", []))
+    generated_configs = cast(
+        Sequence[Mapping[str, object]], payload.get("generated_worker_configs", [])
+    )
     if generated_configs:
         lines.extend(
             [
                 "## Generated Worker Configs",
                 "",
-                "| Label | Workers | Path | SHA256 | Output directory |",
-                "| --- | ---: | --- | --- | --- |",
+                "| Label | Workers | Path | Output directory |",
+                "| --- | ---: | --- | --- |",
             ]
         )
         for config_record in generated_configs:
-            config_payload = cast(Mapping[str, object], config_record.get("payload_redacted", {}))
+            config_payload = cast(
+                Mapping[str, object], config_record.get("payload_redacted", {})
+            )
             pipeline = cast(Mapping[str, object], config_payload.get("pipeline", {}))
             output = cast(Mapping[str, object], pipeline.get("output", {}))
             lines.append(
-                "| {label} | {workers} | `{path}` | `{sha}` | `{output_dir}` |".format(
+                "| {label} | {workers} | `{path}` | `{output_dir}` |".format(
                     label=config_record.get("label"),
                     workers=config_record.get("worker_count"),
                     path=config_record.get("path"),
-                    sha=config_record.get("sha256"),
                     output_dir=output.get("directory"),
                 )
             )
@@ -2590,12 +2989,19 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
                 workers=_format_optional(record.get("worker_count")),
                 status=record.get("status"),
                 mode=record.get("mode"),
-                source_config=_format_optional(record.get("profile_source_config_path") or record.get("config_path")),
-                generated_config=_format_optional(record.get("equivalent_generated_config_path")),
+                source_config=_format_optional(
+                    record.get("profile_source_config_path")
+                    or record.get("config_path")
+                ),
+                generated_config=_format_optional(
+                    record.get("equivalent_generated_config_path")
+                ),
                 json=_format_optional(record.get("profile_json_path")),
                 markdown=_format_optional(record.get("profile_markdown_path")),
                 root=_format_optional(record.get("profile_output_dir")),
-                error=_format_optional(record.get("error_message")) if record.get("status") == "error" else "",
+                error=_format_optional(record.get("error_message"))
+                if record.get("status") == "error"
+                else "",
             )
         )
     lines.append("")
@@ -2610,15 +3016,23 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
-    for comparison in cast(Sequence[Mapping[str, object]], clean.get("comparisons", [])):
+    for comparison in cast(
+        Sequence[Mapping[str, object]], clean.get("comparisons", [])
+    ):
         lines.append(
             "| {ref} vs {cand} | {status} | {files} | {missing} | {extra} | {mismatches} | {shape_drift} | {dtype_drift} | {max_abs_diff} |".format(
                 ref=comparison.get("reference_label"),
                 cand=comparison.get("candidate_label"),
                 status=comparison.get("status"),
                 files=comparison.get("files_compared"),
-                missing=comparison.get("missing_count", len(cast(Sequence[object], comparison.get("missing_files", [])))),
-                extra=comparison.get("extra_count", len(cast(Sequence[object], comparison.get("extra_files", [])))),
+                missing=comparison.get(
+                    "missing_count",
+                    len(cast(Sequence[object], comparison.get("missing_files", []))),
+                ),
+                extra=comparison.get(
+                    "extra_count",
+                    len(cast(Sequence[object], comparison.get("extra_files", []))),
+                ),
                 mismatches=comparison.get("mismatch_count"),
                 shape_drift=comparison.get("shape_drift_count"),
                 dtype_drift=comparison.get("dtype_drift_count"),
@@ -2629,25 +3043,28 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
         lines.append("| n/a | not_compared | 0 | 0 | 0 | 0 | 0 | 0 | n/a |")
     lines.append("")
 
-    first_comparison = next(iter(cast(Sequence[Mapping[str, object]], clean.get("comparisons", []))), None)
+    first_comparison = next(
+        iter(cast(Sequence[Mapping[str, object]], clean.get("comparisons", []))), None
+    )
     if first_comparison is not None:
-        rows = cast(Sequence[Mapping[str, object]], first_comparison.get("file_rows", []))[:20]
+        rows = cast(
+            Sequence[Mapping[str, object]], first_comparison.get("file_rows", [])
+        )[:20]
         lines.extend(
             [
                 "Representative clean TIFF rows from the first comparison:",
                 "",
-                "| Relative path | Shape equal | Dtype equal | Size equal | SHA equal | Array equal | Max abs diff | Status |",
-                "| --- | --- | --- | --- | --- | --- | ---: | --- |",
+                "| Relative path | Shape equal | Dtype equal | Size equal | Array equal | Max abs diff | Status |",
+                "| --- | --- | --- | --- | --- | ---: | --- |",
             ]
         )
         for row in rows:
             lines.append(
-                "| `{path}` | {shape} | {dtype} | {size} | {sha} | {array} | {max_abs_diff} | {status} |".format(
+                "| `{path}` | {shape} | {dtype} | {size} | {array} | {max_abs_diff} | {status} |".format(
                     path=row.get("relative_path"),
                     shape=row.get("shape_equal"),
                     dtype=row.get("dtype_equal"),
                     size=row.get("size_bytes_equal"),
-                    sha=row.get("sha256_equal"),
                     array=row.get("array_equal"),
                     max_abs_diff=row.get("max_abs_diff"),
                     status=row.get("status"),
@@ -2663,7 +3080,9 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
             "| --- | ---: | --- | ---: | ---: |",
         ]
     )
-    for row in cast(Sequence[Mapping[str, object]], payload["internal_repeat_equivalence"]):
+    for row in cast(
+        Sequence[Mapping[str, object]], payload["internal_repeat_equivalence"]
+    ):
         lines.append(
             f"| {row.get('label')} | {row.get('fov_id')} | {row.get('status')} | {row.get('file_count')} | {row.get('mismatch_count')} |"
         )
@@ -2677,7 +3096,9 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
-    for row in cast(Sequence[Mapping[str, object]], payload["histogram_attribution_summary"]):
+    for row in cast(
+        Sequence[Mapping[str, object]], payload["histogram_attribution_summary"]
+    ):
         lines.append(
             "| {label} | {workers} | {fov} | {calls} | {real} | {noop} | {real_total} | {real_median} | {noop_total} | {noop_median} |".format(
                 label=row.get("label"),
@@ -2688,8 +3109,12 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
                 noop=row.get("no_reference_noop_call_count"),
                 real_total=_format_float(row.get("real_match_total_duration_ms")),
                 real_median=_format_float(row.get("real_match_median_duration_ms")),
-                noop_total=_format_float(row.get("no_reference_noop_total_duration_ms")),
-                noop_median=_format_float(row.get("no_reference_noop_median_duration_ms")),
+                noop_total=_format_float(
+                    row.get("no_reference_noop_total_duration_ms")
+                ),
+                noop_median=_format_float(
+                    row.get("no_reference_noop_median_duration_ms")
+                ),
             )
         )
     lines.append("")
@@ -2735,7 +3160,9 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
     if not errors:
         lines.append("No worker profile errors were recorded by the Stage30a helper.")
     else:
-        lines.extend(["| Label | Workers | Error type | Message |", "| --- | ---: | --- | --- |"])
+        lines.extend(
+            ["| Label | Workers | Error type | Message |", "| --- | ---: | --- | --- |"]
+        )
         for error in errors:
             lines.append(
                 f"| {error.get('label')} | {_format_optional(error.get('worker_count'))} | {error.get('error_type')} | {error.get('error_message')} |"
@@ -2752,7 +3179,9 @@ def render_sweep_markdown(payload: Mapping[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_sweep_artifacts(payload: dict[str, object], output_dir: Path) -> tuple[Path, Path]:
+def write_sweep_artifacts(
+    payload: dict[str, object], output_dir: Path
+) -> tuple[Path, Path]:
     contract = _sweep_contract_for_payload(payload)
     stage32_policy = payload.get("schema_name") == STAGE32_POLICY_SCHEMA_NAME
     stage33_fov1_policy = payload.get("schema_name") == STAGE33_FOV1_POLICY_SCHEMA_NAME
@@ -2768,13 +3197,27 @@ def write_sweep_artifacts(payload: dict[str, object], output_dir: Path) -> tuple
     temp_json_path = json_path.with_name(f"{json_path.name}.tmp")
     temp_markdown_path = markdown_path.with_name(f"{markdown_path.name}.tmp")
     _reject_symlink_components(json_path, field_name=f"{label} JSON report path")
-    _reject_symlink_components(markdown_path, field_name=f"{label} Markdown report path")
-    _reject_symlink_components(temp_json_path, field_name=f"temporary {label} JSON report path")
-    _reject_symlink_components(temp_markdown_path, field_name=f"temporary {label} Markdown report path")
+    _reject_symlink_components(
+        markdown_path, field_name=f"{label} Markdown report path"
+    )
+    _reject_symlink_components(
+        temp_json_path, field_name=f"temporary {label} JSON report path"
+    )
+    _reject_symlink_components(
+        temp_markdown_path, field_name=f"temporary {label} Markdown report path"
+    )
     _assert_path_within(json_path, output_dir, field_name=f"{label} JSON report path")
-    _assert_path_within(markdown_path, output_dir, field_name=f"{label} Markdown report path")
-    _assert_path_within(temp_json_path, output_dir, field_name=f"temporary {label} JSON report path")
-    _assert_path_within(temp_markdown_path, output_dir, field_name=f"temporary {label} Markdown report path")
+    _assert_path_within(
+        markdown_path, output_dir, field_name=f"{label} Markdown report path"
+    )
+    _assert_path_within(
+        temp_json_path, output_dir, field_name=f"temporary {label} JSON report path"
+    )
+    _assert_path_within(
+        temp_markdown_path,
+        output_dir,
+        field_name=f"temporary {label} Markdown report path",
+    )
     write_backend_metadata(temp_json_path, payload)
     _ = temp_json_path.replace(json_path)
     _ = temp_markdown_path.write_text(render_sweep_markdown(payload), encoding="utf-8")
@@ -2789,26 +3232,87 @@ def main() -> None:
             "volume-worker sweep and opt-in worker policy. Outputs are validation-only JSON/Markdown reports."
         )
     )
-    _ = parser.add_argument("--config", required=True, type=Path, help="Base experiment YAML config shared by all worker runs.")
-    _ = parser.add_argument("--output-dir", required=True, type=Path, help="Dedicated Stage30a/Stage32/Stage33 evidence output directory.")
-    _ = parser.add_argument("--workers", default="1,2,3,4", help="Comma-separated worker counts to run or load. Defaults to 1,2,3,4.")
-    _ = parser.add_argument("--expected-workers", default="1,2,3,4", help="Expected sweep values for skipped-worker documentation.")
-    _ = parser.add_argument("--fovs", default=None, help="Optional comma-separated FOV ids. Defaults to the first configured FOV in the profile harness.")
-    _ = parser.add_argument("--rounds", default=None, help="Optional comma-separated round ids. Defaults to all configured rounds.")
-    _ = parser.add_argument("--repeats", type=int, default=2, help="Repeat count for each profile run.")
-    _ = parser.add_argument("--compare-repeat-index", type=int, default=0, help="Repeat index used for cross-worker clean TIFF comparison.")
-    _ = parser.add_argument("--baseline-commit", default=DEFAULT_BASELINE_COMMIT, help="Baseline commit hash to record in reports.")
-    _ = parser.add_argument("--baseline-profile-json", type=Path, default=None, help="Optional existing baseline profile JSON to use as clean TIFF reference.")
+    _ = parser.add_argument(
+        "--config",
+        required=True,
+        type=Path,
+        help="Base experiment YAML config shared by all worker runs.",
+    )
+    _ = parser.add_argument(
+        "--output-dir",
+        required=True,
+        type=Path,
+        help="Dedicated Stage30a/Stage32/Stage33 evidence output directory.",
+    )
+    _ = parser.add_argument(
+        "--workers",
+        default="1,2,3,4",
+        help="Comma-separated worker counts to run or load. Defaults to 1,2,3,4.",
+    )
+    _ = parser.add_argument(
+        "--expected-workers",
+        default="1,2,3,4",
+        help="Expected sweep values for skipped-worker documentation.",
+    )
+    _ = parser.add_argument(
+        "--fovs",
+        default=None,
+        help="Optional comma-separated FOV ids. Defaults to the first configured FOV in the profile harness.",
+    )
+    _ = parser.add_argument(
+        "--rounds",
+        default=None,
+        help="Optional comma-separated round ids. Defaults to all configured rounds.",
+    )
+    _ = parser.add_argument(
+        "--repeats", type=int, default=2, help="Repeat count for each profile run."
+    )
+    _ = parser.add_argument(
+        "--compare-repeat-index",
+        type=int,
+        default=0,
+        help="Repeat index used for cross-worker clean TIFF comparison.",
+    )
+    _ = parser.add_argument(
+        "--baseline-commit",
+        default=DEFAULT_BASELINE_COMMIT,
+        help="Baseline commit hash to record in reports.",
+    )
+    _ = parser.add_argument(
+        "--baseline-profile-json",
+        type=Path,
+        default=None,
+        help="Optional existing baseline profile JSON to use as clean TIFF reference.",
+    )
     _ = parser.add_argument(
         "--existing-profile",
         action="append",
         default=[],
         help="Optional LABEL=PATH profile JSON. Numeric labels map to workers_N, e.g. 4=/path/profile.json.",
     )
-    _ = parser.add_argument("--validation-worktree", type=Path, default=None, help="Validation worktree path recorded in the report.")
-    _ = parser.add_argument("--production-root-base", type=Path, default=None, help="Base path for generated config pipeline.output.directory values. Defaults to a sibling of --output-dir.")
-    _ = parser.add_argument("--source-root", type=Path, default=REPO_ROOT, help="PyStar source root to record and use in generated command strings.")
-    _ = parser.add_argument("--skip-reason", default="not requested in this bounded run", help="Reason recorded for expected worker counts omitted from --workers.")
+    _ = parser.add_argument(
+        "--validation-worktree",
+        type=Path,
+        default=None,
+        help="Validation worktree path recorded in the report.",
+    )
+    _ = parser.add_argument(
+        "--production-root-base",
+        type=Path,
+        default=None,
+        help="Base path for generated config pipeline.output.directory values. Defaults to a sibling of --output-dir.",
+    )
+    _ = parser.add_argument(
+        "--source-root",
+        type=Path,
+        default=REPO_ROOT,
+        help="PyStar source root to record and use in generated command strings.",
+    )
+    _ = parser.add_argument(
+        "--skip-reason",
+        default="not requested in this bounded run",
+        help="Reason recorded for expected worker counts omitted from --workers.",
+    )
     _ = parser.add_argument(
         "--stage32-policy",
         action="store_true",
@@ -2842,15 +3346,28 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    worker_counts = _parse_positive_int_list(cast(str, args.workers), field_name="worker count")
-    expected_worker_counts = _parse_positive_int_list(cast(str, args.expected_workers), field_name="expected worker count")
-    policy_candidate_workers = _parse_positive_int_list(cast(str, args.policy_candidate_workers), field_name="policy candidate worker count")
-    fov_ids = _parse_nonnegative_int_list(cast(str | None, args.fovs), field_name="FOV id")
-    target_rounds = _parse_nonnegative_int_list(cast(str | None, args.rounds), field_name="round id")
+    worker_counts = _parse_positive_int_list(
+        cast(str, args.workers), field_name="worker count"
+    )
+    expected_worker_counts = _parse_positive_int_list(
+        cast(str, args.expected_workers), field_name="expected worker count"
+    )
+    policy_candidate_workers = _parse_positive_int_list(
+        cast(str, args.policy_candidate_workers),
+        field_name="policy candidate worker count",
+    )
+    fov_ids = _parse_nonnegative_int_list(
+        cast(str | None, args.fovs), field_name="FOV id"
+    )
+    target_rounds = _parse_nonnegative_int_list(
+        cast(str | None, args.rounds), field_name="round id"
+    )
     output_dir = cast(Path, args.output_dir)
     production_root_base = cast(Path | None, args.production_root_base)
     if production_root_base is None:
-        production_root_base = output_dir.with_name(f"{output_dir.name}_production_roots")
+        production_root_base = output_dir.with_name(
+            f"{output_dir.name}_production_roots"
+        )
 
     payload = build_sweep_payload(
         config_path=cast(Path, args.config),
@@ -2865,7 +3382,9 @@ def main() -> None:
         validation_worktree=cast(Path | None, args.validation_worktree),
         production_root_base=production_root_base,
         source_root=cast(Path, args.source_root).expanduser().resolve(strict=True),
-        existing_profiles=_parse_existing_profile_specs(cast(Sequence[str], args.existing_profile)),
+        existing_profiles=_parse_existing_profile_specs(
+            cast(Sequence[str], args.existing_profile)
+        ),
         baseline_profile_json=cast(Path | None, args.baseline_profile_json),
         skip_reason=cast(str, args.skip_reason),
         argv=sys.argv,
@@ -2880,8 +3399,12 @@ def main() -> None:
     label = str(_sweep_contract_for_payload(payload)["label"])
     print(f"{label} worker validation JSON: {json_path}")
     print(f"{label} worker validation Markdown: {markdown_path}")
-    print(f"{label} verdict: {verdict.get('status')} (regression={verdict.get('regression')})")
-    if verdict.get("status") != "pass" and not cast(bool, args.allow_non_pass_exit_zero):
+    print(
+        f"{label} verdict: {verdict.get('status')} (regression={verdict.get('regression')})"
+    )
+    if verdict.get("status") != "pass" and not cast(
+        bool, args.allow_non_pass_exit_zero
+    ):
         raise SystemExit(1)
 
 

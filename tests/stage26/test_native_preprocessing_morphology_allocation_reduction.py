@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -36,7 +35,9 @@ class _FakeLoader:
     volumes: dict[tuple[int, int], NDArray[Any]]
     root: Path
 
-    def __init__(self, volumes: dict[tuple[int, int], NDArray[Any]], root: Path) -> None:
+    def __init__(
+        self, volumes: dict[tuple[int, int], NDArray[Any]], root: Path
+    ) -> None:
         self.volumes = volumes
         self.root = root
 
@@ -51,7 +52,9 @@ class _FakeLoader:
 
 
 def _step(method: str, params: dict[str, Any] | None = None) -> PreprocessingStep:
-    return PreprocessingStep(method=method, provider="native", params={} if params is None else params)
+    return PreprocessingStep(
+        method=method, provider="native", params={} if params is None else params
+    )
 
 
 def _config(tmp_path: Path, sequence: list[PreprocessingStep]) -> Any:
@@ -83,18 +86,12 @@ def _volumes() -> dict[tuple[int, int], NDArray[Any]]:
     return volumes
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _writer_for_root(sanitizer: DataSanitizer, output_root: Path, fov_id: int):
     def write(img: Any, round_id: int, channel_id: int) -> Path:
         paths = get_fov_output_structure(output_root, fov_id)
-        path = paths["cleaned"] / sanitizer._flat_clean_filename(fov_id, round_id, channel_id)
+        path = paths["cleaned"] / sanitizer._flat_clean_filename(
+            fov_id, round_id, channel_id
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
         tifffile.imwrite(path, img, compression="zlib")
         return path
@@ -102,20 +99,30 @@ def _writer_for_root(sanitizer: DataSanitizer, output_root: Path, fov_id: int):
     return write
 
 
-def _independent_2d_morphology(img: Any, params: dict[str, Any], ctx: dict[str, Any]) -> Any:
+def _independent_2d_morphology(
+    img: Any, params: dict[str, Any], ctx: dict[str, Any]
+) -> Any:
     if np.asarray(img).ndim == 3:
         return np.stack(
-            [op_morpho_reconstruction_contrast(cast(Any, slice_2d), params, ctx) for slice_2d in img]
+            [
+                op_morpho_reconstruction_contrast(cast(Any, slice_2d), params, ctx)
+                for slice_2d in img
+            ]
         )
     return op_morpho_reconstruction_contrast(img, params, ctx)
 
 
-def test_morphology_slice_scratch_matches_unscratched_slice_and_keeps_input_immutable() -> None:
+def test_morphology_slice_scratch_matches_unscratched_slice_and_keeps_input_immutable() -> (
+    None
+):
     image = np.random.default_rng(26).random((24, 32), dtype=np.float32)
     image_before = image.copy()
     radius = 3.0
     downsample = 0.5
-    small_shape = (max(1, int(image.shape[0] * downsample)), max(1, int(image.shape[1] * downsample)))
+    small_shape = (
+        max(1, int(image.shape[0] * downsample)),
+        max(1, int(image.shape[1] * downsample)),
+    )
     selem_full = _morphology_disk(radius)
     selem_small = _morphology_disk(max(1, int(radius * downsample)))
 
@@ -174,14 +181,19 @@ def test_morphology_scratch_rejects_internal_aliasing() -> None:
         )
 
 
-def test_optimized_3d_morphology_equals_independent_2d_stack_and_preserves_contract() -> None:
+def test_optimized_3d_morphology_equals_independent_2d_stack_and_preserves_contract() -> (
+    None
+):
     image = np.random.default_rng(28).random((4, 24, 32), dtype=np.float32)
     image_before = image.copy()
     params = {"radius": 3, "downsample_factor": 0.5}
 
     optimized = op_morpho_reconstruction_contrast(cast(Any, image), params, {})
     per_slice = np.stack(
-        [op_morpho_reconstruction_contrast(cast(Any, slice_2d), params, {}) for slice_2d in image]
+        [
+            op_morpho_reconstruction_contrast(cast(Any, slice_2d), params, {})
+            for slice_2d in image
+        ]
     )
 
     assert optimized.dtype == np.float32
@@ -202,10 +214,14 @@ def test_optimized_3d_morphology_reuses_one_private_scratch_pair(
 
     def spy_slice(slice_2d: Any, **kwargs: Any) -> Any:
         scratch = kwargs.get("full_resolution_scratch")
-        scratch_ids.append(None if scratch is None else (id(scratch[0]), id(scratch[1])))
+        scratch_ids.append(
+            None if scratch is None else (id(scratch[0]), id(scratch[1]))
+        )
         return original_slice(cast(Any, slice_2d), **kwargs)
 
-    monkeypatch.setattr(preprocessing_module, "_morpho_reconstruction_contrast_slice", spy_slice)
+    monkeypatch.setattr(
+        preprocessing_module, "_morpho_reconstruction_contrast_slice", spy_slice
+    )
 
     _ = preprocessing_module.op_morpho_reconstruction_contrast(
         cast(Any, image),
@@ -240,7 +256,9 @@ def test_native_kernel_clean_tiffs_match_independent_2d_morphology_baseline(
 ) -> None:
     sequence = [
         _step("min_max_normalize"),
-        _step("morpho_reconstruction_contrast", {"radius": 2, "downsample_factor": 0.5}),
+        _step(
+            "morpho_reconstruction_contrast", {"radius": 2, "downsample_factor": 0.5}
+        ),
     ]
     cfg = _config(tmp_path, sequence)
     sanitizer = DataSanitizer(cast(Any, cfg))
@@ -272,18 +290,28 @@ def test_native_kernel_clean_tiffs_match_independent_2d_morphology_baseline(
         output_writer=_writer_for_root(sanitizer, tmp_path / "candidate", 1),
     )
 
-    baseline_files = {Path(path).name: Path(path) for path in cast(list[str], baseline["output_files"])}
-    candidate_files = {Path(path).name: Path(path) for path in cast(list[str], candidate["output_files"])}
-    assert set(baseline_files) == set(candidate_files) == {
-        "clean_fov_1_round_1_ch_0.tif",
-        "clean_fov_1_round_1_ch_1.tif",
-        "clean_fov_1_round_2_ch_0.tif",
-        "clean_fov_1_round_2_ch_1.tif",
+    baseline_files = {
+        Path(path).name: Path(path)
+        for path in cast(list[str], baseline["output_files"])
     }
+    candidate_files = {
+        Path(path).name: Path(path)
+        for path in cast(list[str], candidate["output_files"])
+    }
+    assert (
+        set(baseline_files)
+        == set(candidate_files)
+        == {
+            "clean_fov_1_round_1_ch_0.tif",
+            "clean_fov_1_round_1_ch_1.tif",
+            "clean_fov_1_round_2_ch_0.tif",
+            "clean_fov_1_round_2_ch_1.tif",
+        }
+    )
 
     for name, baseline_path in baseline_files.items():
         candidate_path = candidate_files[name]
-        assert _sha256_file(candidate_path) == _sha256_file(baseline_path)
+        assert candidate_path.read_bytes() == baseline_path.read_bytes()
         baseline_array = tifffile.imread(baseline_path)
         candidate_array = tifffile.imread(candidate_path)
         assert baseline_array.dtype == np.uint8

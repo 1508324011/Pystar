@@ -1,7 +1,8 @@
+# ruff: noqa: E402 -- Select the source worktree before importing pystar.
 from __future__ import annotations
 
 import argparse
-import hashlib
+import filecmp
 import math
 import os
 import shutil
@@ -16,7 +17,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,19 +47,20 @@ from pystar import preprocessing as preprocessing_module
 from pystar.infrastructure import ExperimentConfig, PreprocessingStep, load_config
 from pystar.io import ImageLoader, get_fov_output_structure
 from pystar.preprocessing import (
-    DataSanitizer,
-    NativeOutputWriterWithPlanner,
     NATIVE_PREPROCESSING_TIMING_SCHEMA_NAME,
     NATIVE_PREPROCESSING_TIMING_SCHEMA_VERSION,
+    DataSanitizer,
+    NativeOutputWriterWithPlanner,
 )
 from pystar.serialization import write_backend_metadata
-
 
 CALIBRATION_PROFILE_SCHEMA_NAME = "pystar_native_preprocessing_calibration_profile"
 CALIBRATION_PROFILE_SCHEMA_VERSION = 1
 HISTOGRAM_MATCH_PROFILE_SCHEMA_NAME = "pystar_native_histogram_match_profile"
 HISTOGRAM_MATCH_PROFILE_SCHEMA_VERSION = 1
-HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_NAME = "pystar_native_histogram_real_match_attribution"
+HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_NAME = (
+    "pystar_native_histogram_real_match_attribution"
+)
 HISTOGRAM_REAL_MATCH_ATTRIBUTION_SCHEMA_VERSION = 1
 CALIBRATION_PROFILE_FILENAMES = {
     "json": "native_preprocessing_calibration_profile.json",
@@ -86,7 +87,9 @@ def _validate_profile_output_marker(marker_path: Path) -> None:
     try:
         marker_text = marker_path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise ValueError(f"Stage24 profile marker cannot be read: {marker_path}") from exc
+        raise ValueError(
+            f"Stage24 profile marker cannot be read: {marker_path}"
+        ) from exc
     if marker_text != _profile_output_marker_text():
         raise ValueError(
             "Stage24 profile marker does not match the native preprocessing calibration profile schema: "
@@ -141,7 +144,9 @@ def _capture_histogram_match_calls() -> Iterator[list[dict[str, object]]]:
     original = preprocessing_module.PROCESSOR_MAP["histogram_match"]
     calls: list[dict[str, object]] = []
 
-    def profiled_histogram_match(img: Any, params: Mapping[str, Any], ctx: Mapping[str, Any]) -> Any:
+    def profiled_histogram_match(
+        img: Any, params: Mapping[str, Any], ctx: Mapping[str, Any]
+    ) -> Any:
         scope, reference = _histogram_reference_for_scope(params, ctx)
         started = time.perf_counter()
         output = original(img, dict(params), dict(ctx))
@@ -153,7 +158,9 @@ def _capture_histogram_match_calls() -> Iterator[list[dict[str, object]]]:
                 "call_index": len(calls),
                 "scope": scope,
                 "has_reference": has_reference,
-                "operation": "match_histograms" if has_reference else "no_reference_noop",
+                "operation": "match_histograms"
+                if has_reference
+                else "no_reference_noop",
                 "duration_ms": duration_ms,
                 "input_dtype": _array_dtype(img),
                 "input_shape": _array_shape(img),
@@ -188,7 +195,9 @@ def _duration_summary(values: Sequence[float]) -> dict[str, object]:
     finite_values = [float(value) for value in values]
     for value in finite_values:
         if not math.isfinite(value) or value < 0:
-            raise ValueError(f"Profile timings must be finite and non-negative; got {value!r}")
+            raise ValueError(
+                f"Profile timings must be finite and non-negative; got {value!r}"
+            )
 
     total = round(sum(finite_values), 3)
     return {
@@ -209,16 +218,10 @@ def _summary_float(summary: Mapping[str, object], key: str) -> float:
     if value is None:
         return 0.0
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"Duration summary field {key!r} must be numeric or null; got {value!r}")
+        raise ValueError(
+            f"Duration summary field {key!r} must be numeric or null; got {value!r}"
+        )
     return float(value)
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return f"sha256:{digest.hexdigest()}"
 
 
 def _current_git_commit(repo_root: Path) -> str | None:
@@ -249,14 +252,20 @@ def parse_int_list(raw_value: str | None, *, field_name: str) -> tuple[int, ...]
         try:
             value = int(token)
         except ValueError as exc:
-            raise ValueError(f"Invalid {field_name} value {token!r}; expected comma-separated integers") from exc
+            raise ValueError(
+                f"Invalid {field_name} value {token!r}; expected comma-separated integers"
+            ) from exc
         if value < 0:
-            raise ValueError(f"Invalid {field_name} value {value!r}; expected non-negative integers")
+            raise ValueError(
+                f"Invalid {field_name} value {value!r}; expected non-negative integers"
+            )
         if value not in seen:
             values.append(value)
             seen.add(value)
     if not values:
-        raise ValueError(f"{field_name} must include at least one integer when provided")
+        raise ValueError(
+            f"{field_name} must include at least one integer when provided"
+        )
     return tuple(values)
 
 
@@ -269,7 +278,9 @@ def _reject_symlink_components(path: Path, *, field_name: str) -> None:
     for part in parts[1:]:
         current = current / part
         if current.is_symlink():
-            raise ValueError(f"{field_name} must not contain symlink component: {current}")
+            raise ValueError(
+                f"{field_name} must not contain symlink component: {current}"
+            )
 
 
 def _is_relative_to(path: Path, parent: Path) -> bool:
@@ -286,16 +297,24 @@ def _assert_path_within(path: Path, parent: Path, *, field_name: str) -> None:
     if path_resolved == parent_resolved:
         return
     if not _is_relative_to(path_resolved, parent_resolved):
-        raise ValueError(f"{field_name} must stay inside profile output directory: {path}")
+        raise ValueError(
+            f"{field_name} must stay inside profile output directory: {path}"
+        )
 
 
-def _reject_profile_output_production_overlap(config: ExperimentConfig, output_dir: Path) -> None:
+def _reject_profile_output_production_overlap(
+    config: ExperimentConfig, output_dir: Path
+) -> None:
     output_resolved = output_dir.expanduser().resolve(strict=False)
-    production_output = Path(config.pipeline.output.directory).expanduser().resolve(strict=False)
+    production_output = (
+        Path(config.pipeline.output.directory).expanduser().resolve(strict=False)
+    )
     if output_resolved == production_output:
         overlaps = True
     else:
-        overlaps = _is_relative_to(output_resolved, production_output) or _is_relative_to(
+        overlaps = _is_relative_to(
+            output_resolved, production_output
+        ) or _is_relative_to(
             production_output,
             output_resolved,
         )
@@ -343,15 +362,21 @@ def _prepare_profile_output_dir(output_dir: Path) -> Path:
 def _safe_remove_repeat_root(repeat_root: Path, profile_output_dir: Path) -> None:
     marker_path = profile_output_dir / PROFILE_OUTPUT_MARKER
     if not marker_path.exists():
-        raise ValueError(f"Refusing to delete repeat output without valid Stage24 marker: {marker_path}")
+        raise ValueError(
+            f"Refusing to delete repeat output without valid Stage24 marker: {marker_path}"
+        )
     _validate_profile_output_marker(marker_path)
 
-    _assert_path_within(repeat_root, profile_output_dir, field_name="repeat output root")
+    _assert_path_within(
+        repeat_root, profile_output_dir, field_name="repeat output root"
+    )
     if not repeat_root.exists():
         return
     _reject_symlink_components(repeat_root, field_name="repeat output root")
     if repeat_root.is_symlink():
-        raise ValueError(f"Refusing to delete symlinked repeat output root: {repeat_root}")
+        raise ValueError(
+            f"Refusing to delete symlinked repeat output root: {repeat_root}"
+        )
     if not repeat_root.is_dir():
         raise ValueError(f"Repeat output root must be a directory: {repeat_root}")
     shutil.rmtree(repeat_root)
@@ -365,11 +390,15 @@ def _tiff_shape_dtype(path: Path) -> tuple[list[int], str]:
         return [int(dimension) for dimension in series.shape], str(series.dtype)
 
 
-def _normalize_fov_ids(raw_fovs: Sequence[int] | None, config: ExperimentConfig) -> tuple[int, ...]:
+def _normalize_fov_ids(
+    raw_fovs: Sequence[int] | None, config: ExperimentConfig
+) -> tuple[int, ...]:
     if raw_fovs is None:
         configured = tuple(task.fov_id for task in config.dataset.sample_tasks)
         if not configured:
-            raise ValueError("Config dataset.samples is empty; provide --fovs explicitly")
+            raise ValueError(
+                "Config dataset.samples is empty; provide --fovs explicitly"
+            )
         return (configured[0],)
     if not raw_fovs:
         raise ValueError("At least one FOV id is required")
@@ -378,7 +407,9 @@ def _normalize_fov_ids(raw_fovs: Sequence[int] | None, config: ExperimentConfig)
 
 def _validate_native_sequence(sequence: Sequence[PreprocessingStep]) -> None:
     if not sequence:
-        raise ValueError("Native preprocessing calibration profiling requires a non-empty preprocessing sequence")
+        raise ValueError(
+            "Native preprocessing calibration profiling requires a non-empty preprocessing sequence"
+        )
 
     non_native = [step.method for step in sequence if step.provider != "native"]
     if non_native:
@@ -400,14 +431,22 @@ def _validate_native_sequence(sequence: Sequence[PreprocessingStep]) -> None:
 def _writer_for_repeat(sanitizer: DataSanitizer, repeat_output_root: Path, fov_id: int):
     def output_path_for(round_id: int, channel_id: int) -> Path:
         paths = get_fov_output_structure(repeat_output_root, fov_id)
-        output_path = paths["cleaned"] / sanitizer._flat_clean_filename(fov_id, round_id, channel_id)
-        _assert_path_within(output_path, repeat_output_root, field_name="clean output file")
+        output_path = paths["cleaned"] / sanitizer._flat_clean_filename(
+            fov_id, round_id, channel_id
+        )
+        _assert_path_within(
+            output_path, repeat_output_root, field_name="clean output file"
+        )
         return output_path
 
     def write(img: Any, round_id: int, channel_id: int) -> Path:
         output_path = output_path_for(round_id, channel_id)
-        _reject_symlink_components(output_path.parent, field_name="clean output directory")
-        _assert_path_within(output_path.parent, repeat_output_root, field_name="clean output directory")
+        _reject_symlink_components(
+            output_path.parent, field_name="clean output directory"
+        )
+        _assert_path_within(
+            output_path.parent, repeat_output_root, field_name="clean output directory"
+        )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         # Reuse the production clean-image writer for the TIFF contract while
         # directing output to the profiling repeat root instead of the configured
@@ -420,7 +459,9 @@ def _writer_for_repeat(sanitizer: DataSanitizer, repeat_output_root: Path, fov_i
     return NativeOutputWriterWithPlanner(write=write, output_path_for=output_path_for)
 
 
-def _collect_output_fingerprints(output_files: Sequence[object]) -> dict[str, dict[str, object]]:
+def _collect_output_fingerprints(
+    output_files: Sequence[object],
+) -> dict[str, dict[str, object]]:
     fingerprints: dict[str, dict[str, object]] = {}
     for raw_path in output_files:
         path = Path(str(raw_path))
@@ -428,23 +469,28 @@ def _collect_output_fingerprints(output_files: Sequence[object]) -> dict[str, di
             raise FileNotFoundError(f"Profiled preprocessing output is missing: {path}")
         relative_key = path.name
         if relative_key in fingerprints:
-            raise ValueError(f"Duplicate clean output filename in profile repeat: {relative_key}")
+            raise ValueError(
+                f"Duplicate clean output filename in profile repeat: {relative_key}"
+            )
         shape, dtype = _tiff_shape_dtype(path)
         fingerprints[relative_key] = {
             "path": str(path),
             "shape": shape,
             "dtype": dtype,
             "size_bytes": path.stat().st_size,
-            "sha256": _sha256_file(path),
         }
     return fingerprints
 
 
-def _compare_repeat_outputs(run_results: Sequence[ProfileRunResult]) -> dict[str, object]:
+def _compare_repeat_outputs(
+    run_results: Sequence[ProfileRunResult],
+) -> dict[str, object]:
     if not run_results:
         raise ValueError("Cannot compare clean outputs without profile runs")
 
-    baseline_files = _collect_output_fingerprints(cast(Sequence[object], run_results[0].kernel_result["output_files"]))
+    baseline_files = _collect_output_fingerprints(
+        cast(Sequence[object], run_results[0].kernel_result["output_files"])
+    )
     mismatches: list[dict[str, object]] = []
     repeats: list[dict[str, object]] = [
         {
@@ -454,16 +500,10 @@ def _compare_repeat_outputs(run_results: Sequence[ProfileRunResult]) -> dict[str
         }
     ]
 
-    baseline_signature = {
-        name: {"size_bytes": item["size_bytes"], "sha256": item["sha256"]}
-        for name, item in baseline_files.items()
-    }
     for run_result in run_results[1:]:
-        current_files = _collect_output_fingerprints(cast(Sequence[object], run_result.kernel_result["output_files"]))
-        current_signature = {
-            name: {"size_bytes": item["size_bytes"], "sha256": item["sha256"]}
-            for name, item in current_files.items()
-        }
+        current_files = _collect_output_fingerprints(
+            cast(Sequence[object], run_result.kernel_result["output_files"])
+        )
         repeats.append(
             {
                 "repeat_index": run_result.repeat_index,
@@ -471,18 +511,27 @@ def _compare_repeat_outputs(run_results: Sequence[ProfileRunResult]) -> dict[str
                 "file_count": len(current_files),
             }
         )
-        if current_signature != baseline_signature:
+        missing_files = sorted(set(baseline_files) - set(current_files))
+        extra_files = sorted(set(current_files) - set(baseline_files))
+        # Force a fresh content comparison, including same-size files.
+        filecmp.clear_cache()
+        changed_files = sorted(
+            name
+            for name in set(baseline_files) & set(current_files)
+            if not filecmp.cmp(
+                str(baseline_files[name]["path"]),
+                str(current_files[name]["path"]),
+                shallow=False,
+            )
+        )
+        if missing_files or extra_files or changed_files:
             mismatches.append(
                 {
                     "repeat_index": run_result.repeat_index,
                     "baseline_repeat_index": run_results[0].repeat_index,
-                    "missing_files": sorted(set(baseline_signature) - set(current_signature)),
-                    "extra_files": sorted(set(current_signature) - set(baseline_signature)),
-                    "changed_files": sorted(
-                        name
-                        for name in set(baseline_signature) & set(current_signature)
-                        if baseline_signature[name] != current_signature[name]
-                    ),
+                    "missing_files": missing_files,
+                    "extra_files": extra_files,
+                    "changed_files": changed_files,
                 }
             )
 
@@ -498,7 +547,9 @@ def _compare_repeat_outputs(run_results: Sequence[ProfileRunResult]) -> dict[str
 
 def _method_durations(kernel_result: Mapping[str, Any]) -> dict[str, list[float]]:
     durations: dict[str, list[float]] = {}
-    for volume in cast(Sequence[Mapping[str, Any]], kernel_result["preprocessing_timing"]["volumes"]):
+    for volume in cast(
+        Sequence[Mapping[str, Any]], kernel_result["preprocessing_timing"]["volumes"]
+    ):
         for phase_name in ("calibration_steps", "extraction_steps"):
             for step in cast(Sequence[Mapping[str, Any]], volume.get(phase_name, [])):
                 method = str(step["method"])
@@ -506,11 +557,17 @@ def _method_durations(kernel_result: Mapping[str, Any]) -> dict[str, list[float]
     return durations
 
 
-def _method_durations_for_phase(kernel_result: Mapping[str, Any], phase_name: str) -> dict[str, list[float]]:
+def _method_durations_for_phase(
+    kernel_result: Mapping[str, Any], phase_name: str
+) -> dict[str, list[float]]:
     if phase_name not in {"calibration_steps", "extraction_steps"}:
-        raise ValueError(f"Unsupported preprocessing phase for method timing: {phase_name!r}")
+        raise ValueError(
+            f"Unsupported preprocessing phase for method timing: {phase_name!r}"
+        )
     durations: dict[str, list[float]] = {}
-    for volume in cast(Sequence[Mapping[str, Any]], kernel_result["preprocessing_timing"]["volumes"]):
+    for volume in cast(
+        Sequence[Mapping[str, Any]], kernel_result["preprocessing_timing"]["volumes"]
+    ):
         for step in cast(Sequence[Mapping[str, Any]], volume.get(phase_name, [])):
             method = str(step["method"])
             durations.setdefault(method, []).append(float(step["duration_ms"]))
@@ -526,20 +583,32 @@ def _phase_durations(kernel_result: Mapping[str, Any]) -> dict[str, list[float]]
         "write": [],
         "volume_total": [],
     }
-    for volume in cast(Sequence[Mapping[str, Any]], kernel_result["preprocessing_timing"]["volumes"]):
+    for volume in cast(
+        Sequence[Mapping[str, Any]], kernel_result["preprocessing_timing"]["volumes"]
+    ):
         durations["load"].append(float(volume["load_ms"]))
         durations["clip_convert"].append(float(volume["clip_convert_ms"]))
         durations["write"].append(float(volume["write_ms"]))
         durations["volume_total"].append(float(volume["total_ms"]))
         durations["calibration_steps"].append(
             round(
-                sum(float(step["duration_ms"]) for step in cast(Sequence[Mapping[str, Any]], volume.get("calibration_steps", []))),
+                sum(
+                    float(step["duration_ms"])
+                    for step in cast(
+                        Sequence[Mapping[str, Any]], volume.get("calibration_steps", [])
+                    )
+                ),
                 3,
             )
         )
         durations["extraction_steps"].append(
             round(
-                sum(float(step["duration_ms"]) for step in cast(Sequence[Mapping[str, Any]], volume.get("extraction_steps", []))),
+                sum(
+                    float(step["duration_ms"])
+                    for step in cast(
+                        Sequence[Mapping[str, Any]], volume.get("extraction_steps", [])
+                    )
+                ),
                 3,
             )
         )
@@ -555,8 +624,12 @@ def _unique_shapes(values: Sequence[object | None]) -> list[list[int]]:
     for value in values:
         if value is None:
             continue
-        if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
-            raise ValueError(f"Histogram profile shape field must be a sequence of integers or null; got {value!r}")
+        if not isinstance(value, Sequence) or isinstance(
+            value, (str, bytes, bytearray)
+        ):
+            raise ValueError(
+                f"Histogram profile shape field must be a sequence of integers or null; got {value!r}"
+            )
         shape_tuple = tuple(_coerce_shape_dimension(dimension) for dimension in value)
         shapes.add(shape_tuple)
     return [[int(dimension) for dimension in shape] for shape in sorted(shapes)]
@@ -564,24 +637,34 @@ def _unique_shapes(values: Sequence[object | None]) -> list[list[int]]:
 
 def _coerce_shape_dimension(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
-        raise ValueError(f"Histogram profile shape dimensions must be integers; got {value!r}")
+        raise ValueError(
+            f"Histogram profile shape dimensions must be integers; got {value!r}"
+        )
     dimension = value.item() if isinstance(value, np.integer) else value
     if dimension < 0:
-        raise ValueError(f"Histogram profile shape dimensions must be non-negative; got {value!r}")
+        raise ValueError(
+            f"Histogram profile shape dimensions must be non-negative; got {value!r}"
+        )
     return dimension
 
 
 def _histogram_call_duration(call: Mapping[str, Any]) -> float:
     value = call.get("duration_ms")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"Histogram profile duration_ms must be numeric; got {value!r}")
+        raise ValueError(
+            f"Histogram profile duration_ms must be numeric; got {value!r}"
+        )
     duration = float(value)
     if not math.isfinite(duration) or duration < 0:
-        raise ValueError(f"Histogram profile duration_ms must be finite and non-negative; got {value!r}")
+        raise ValueError(
+            f"Histogram profile duration_ms must be finite and non-negative; got {value!r}"
+        )
     return duration
 
 
-def _histogram_real_match_attribution(calls: Sequence[Mapping[str, Any]]) -> dict[str, object]:
+def _histogram_real_match_attribution(
+    calls: Sequence[Mapping[str, Any]],
+) -> dict[str, object]:
     """Build the Stage29 real-match/no-op attribution block.
 
     Stage25 already recorded individual histogram-match calls in the dedicated
@@ -591,21 +674,33 @@ def _histogram_real_match_attribution(calls: Sequence[Mapping[str, Any]]) -> dic
     """
 
     real_match_calls = [call for call in calls if bool(call.get("has_reference"))]
-    no_reference_noop_calls = [call for call in calls if not bool(call.get("has_reference"))]
-    real_match_duration = _duration_summary([_histogram_call_duration(call) for call in real_match_calls])
+    no_reference_noop_calls = [
+        call for call in calls if not bool(call.get("has_reference"))
+    ]
+    real_match_duration = _duration_summary(
+        [_histogram_call_duration(call) for call in real_match_calls]
+    )
     no_reference_noop_duration = _duration_summary(
         [_histogram_call_duration(call) for call in no_reference_noop_calls]
     )
 
     by_scope: dict[str, object] = {}
     for scope in sorted({str(call.get("scope", "none")) for call in calls}):
-        scoped_calls = [call for call in calls if str(call.get("scope", "none")) == scope]
-        scoped_real_matches = [call for call in scoped_calls if bool(call.get("has_reference"))]
-        scoped_noops = [call for call in scoped_calls if not bool(call.get("has_reference"))]
+        scoped_calls = [
+            call for call in calls if str(call.get("scope", "none")) == scope
+        ]
+        scoped_real_matches = [
+            call for call in scoped_calls if bool(call.get("has_reference"))
+        ]
+        scoped_noops = [
+            call for call in scoped_calls if not bool(call.get("has_reference"))
+        ]
         scoped_real_duration = _duration_summary(
             [_histogram_call_duration(call) for call in scoped_real_matches]
         )
-        scoped_noop_duration = _duration_summary([_histogram_call_duration(call) for call in scoped_noops])
+        scoped_noop_duration = _duration_summary(
+            [_histogram_call_duration(call) for call in scoped_noops]
+        )
         by_scope[scope] = {
             "call_count": len(scoped_calls),
             "real_match_call_count": len(scoped_real_matches),
@@ -614,18 +709,30 @@ def _histogram_real_match_attribution(calls: Sequence[Mapping[str, Any]]) -> dic
             "no_reference_noop_duration_ms": scoped_noop_duration,
             "real_match_total_duration_ms": scoped_real_duration["total_duration_ms"],
             "real_match_median_duration_ms": scoped_real_duration["median_duration_ms"],
-            "no_reference_noop_total_duration_ms": scoped_noop_duration["total_duration_ms"],
-            "no_reference_noop_median_duration_ms": scoped_noop_duration["median_duration_ms"],
-            "input_dtypes": _unique_string_values([call.get("input_dtype") for call in scoped_calls]),
+            "no_reference_noop_total_duration_ms": scoped_noop_duration[
+                "total_duration_ms"
+            ],
+            "no_reference_noop_median_duration_ms": scoped_noop_duration[
+                "median_duration_ms"
+            ],
+            "input_dtypes": _unique_string_values(
+                [call.get("input_dtype") for call in scoped_calls]
+            ),
             "reference_dtypes": _unique_string_values(
                 [call.get("reference_dtype") for call in scoped_real_matches]
             ),
-            "output_dtypes": _unique_string_values([call.get("output_dtype") for call in scoped_calls]),
-            "input_shapes": _unique_shapes([call.get("input_shape") for call in scoped_calls]),
+            "output_dtypes": _unique_string_values(
+                [call.get("output_dtype") for call in scoped_calls]
+            ),
+            "input_shapes": _unique_shapes(
+                [call.get("input_shape") for call in scoped_calls]
+            ),
             "reference_shapes": _unique_shapes(
                 [call.get("reference_shape") for call in scoped_real_matches]
             ),
-            "output_shapes": _unique_shapes([call.get("output_shape") for call in scoped_calls]),
+            "output_shapes": _unique_shapes(
+                [call.get("output_shape") for call in scoped_calls]
+            ),
         }
 
     return {
@@ -639,8 +746,12 @@ def _histogram_real_match_attribution(calls: Sequence[Mapping[str, Any]]) -> dic
         "no_reference_noop_duration_ms": no_reference_noop_duration,
         "real_match_total_duration_ms": real_match_duration["total_duration_ms"],
         "real_match_median_duration_ms": real_match_duration["median_duration_ms"],
-        "no_reference_noop_total_duration_ms": no_reference_noop_duration["total_duration_ms"],
-        "no_reference_noop_median_duration_ms": no_reference_noop_duration["median_duration_ms"],
+        "no_reference_noop_total_duration_ms": no_reference_noop_duration[
+            "total_duration_ms"
+        ],
+        "no_reference_noop_median_duration_ms": no_reference_noop_duration[
+            "median_duration_ms"
+        ],
         "classification": {
             "real_match": "has_reference is true; operation is reference-backed skimage.exposure.match_histograms",
             "no_reference_noop": "has_reference is false; op_histogram_match returned the input object unchanged",
@@ -653,34 +764,62 @@ def _summarize_histogram_calls(calls: Sequence[Mapping[str, Any]]) -> dict[str, 
     scopes = sorted({str(call.get("scope", "none")) for call in calls})
     by_scope: dict[str, object] = {}
     for scope in scopes:
-        scoped_calls = [call for call in calls if str(call.get("scope", "none")) == scope]
-        matched_calls = [call for call in scoped_calls if bool(call.get("has_reference"))]
-        no_reference_calls = [call for call in scoped_calls if not bool(call.get("has_reference"))]
-        matched_duration = _duration_summary([_histogram_call_duration(call) for call in matched_calls])
-        no_reference_duration = _duration_summary([_histogram_call_duration(call) for call in no_reference_calls])
+        scoped_calls = [
+            call for call in calls if str(call.get("scope", "none")) == scope
+        ]
+        matched_calls = [
+            call for call in scoped_calls if bool(call.get("has_reference"))
+        ]
+        no_reference_calls = [
+            call for call in scoped_calls if not bool(call.get("has_reference"))
+        ]
+        matched_duration = _duration_summary(
+            [_histogram_call_duration(call) for call in matched_calls]
+        )
+        no_reference_duration = _duration_summary(
+            [_histogram_call_duration(call) for call in no_reference_calls]
+        )
         by_scope[scope] = {
             "call_count": len(scoped_calls),
             "match_call_count": len(matched_calls),
             "no_reference_call_count": len(no_reference_calls),
             "real_match_call_count": len(matched_calls),
             "no_reference_noop_call_count": len(no_reference_calls),
-            "duration_ms": _duration_summary([_histogram_call_duration(call) for call in scoped_calls]),
+            "duration_ms": _duration_summary(
+                [_histogram_call_duration(call) for call in scoped_calls]
+            ),
             "matched_duration_ms": matched_duration,
             "no_reference_duration_ms": no_reference_duration,
             "real_match_duration_ms": matched_duration,
             "no_reference_noop_duration_ms": no_reference_duration,
-            "input_dtypes": _unique_string_values([call.get("input_dtype") for call in scoped_calls]),
-            "reference_dtypes": _unique_string_values([call.get("reference_dtype") for call in matched_calls]),
-            "output_dtypes": _unique_string_values([call.get("output_dtype") for call in scoped_calls]),
-            "input_shapes": _unique_shapes([call.get("input_shape") for call in scoped_calls]),
-            "reference_shapes": _unique_shapes([call.get("reference_shape") for call in matched_calls]),
-            "output_shapes": _unique_shapes([call.get("output_shape") for call in scoped_calls]),
+            "input_dtypes": _unique_string_values(
+                [call.get("input_dtype") for call in scoped_calls]
+            ),
+            "reference_dtypes": _unique_string_values(
+                [call.get("reference_dtype") for call in matched_calls]
+            ),
+            "output_dtypes": _unique_string_values(
+                [call.get("output_dtype") for call in scoped_calls]
+            ),
+            "input_shapes": _unique_shapes(
+                [call.get("input_shape") for call in scoped_calls]
+            ),
+            "reference_shapes": _unique_shapes(
+                [call.get("reference_shape") for call in matched_calls]
+            ),
+            "output_shapes": _unique_shapes(
+                [call.get("output_shape") for call in scoped_calls]
+            ),
         }
 
     matched_all = [call for call in calls if bool(call.get("has_reference"))]
     no_reference_all = [call for call in calls if not bool(call.get("has_reference"))]
-    matched_duration = _duration_summary([_histogram_call_duration(call) for call in matched_all])
-    no_reference_duration = _duration_summary([_histogram_call_duration(call) for call in no_reference_all])
+    matched_duration = _duration_summary(
+        [_histogram_call_duration(call) for call in matched_all]
+    )
+    no_reference_duration = _duration_summary(
+        [_histogram_call_duration(call) for call in no_reference_all]
+    )
     return {
         "schema_name": HISTOGRAM_MATCH_PROFILE_SCHEMA_NAME,
         "schema_version": HISTOGRAM_MATCH_PROFILE_SCHEMA_VERSION,
@@ -689,7 +828,9 @@ def _summarize_histogram_calls(calls: Sequence[Mapping[str, Any]]) -> dict[str, 
         "no_reference_call_count": len(no_reference_all),
         "real_match_call_count": len(matched_all),
         "no_reference_noop_call_count": len(no_reference_all),
-        "duration_ms": _duration_summary([_histogram_call_duration(call) for call in calls]),
+        "duration_ms": _duration_summary(
+            [_histogram_call_duration(call) for call in calls]
+        ),
         "matched_duration_ms": matched_duration,
         "no_reference_duration_ms": no_reference_duration,
         "real_match_duration_ms": matched_duration,
@@ -699,7 +840,9 @@ def _summarize_histogram_calls(calls: Sequence[Mapping[str, Any]]) -> dict[str, 
     }
 
 
-def _histogram_profile_for_runs(run_results: Sequence[ProfileRunResult]) -> dict[str, object]:
+def _histogram_profile_for_runs(
+    run_results: Sequence[ProfileRunResult],
+) -> dict[str, object]:
     all_calls: list[Mapping[str, Any]] = []
     repeat_summaries: list[dict[str, object]] = []
     for run in run_results:
@@ -724,14 +867,21 @@ def _aggregate_runs(run_results: Sequence[ProfileRunResult]) -> dict[str, object
     for run in run_results:
         for method, durations in _method_durations(run.kernel_result).items():
             method_durations.setdefault(method, []).extend(durations)
-        for method, durations in _method_durations_for_phase(run.kernel_result, "calibration_steps").items():
+        for method, durations in _method_durations_for_phase(
+            run.kernel_result, "calibration_steps"
+        ).items():
             calibration_method_durations.setdefault(method, []).extend(durations)
-        for method, durations in _method_durations_for_phase(run.kernel_result, "extraction_steps").items():
+        for method, durations in _method_durations_for_phase(
+            run.kernel_result, "extraction_steps"
+        ).items():
             extraction_method_durations.setdefault(method, []).extend(durations)
         for phase, durations in _phase_durations(run.kernel_result).items():
             phase_durations.setdefault(phase, []).extend(durations)
 
-    by_method = {method: _duration_summary(durations) for method, durations in sorted(method_durations.items())}
+    by_method = {
+        method: _duration_summary(durations)
+        for method, durations in sorted(method_durations.items())
+    }
     by_calibration_method = {
         method: _duration_summary(durations)
         for method, durations in sorted(calibration_method_durations.items())
@@ -740,7 +890,10 @@ def _aggregate_runs(run_results: Sequence[ProfileRunResult]) -> dict[str, object
         method: _duration_summary(durations)
         for method, durations in sorted(extraction_method_durations.items())
     }
-    by_phase = {phase: _duration_summary(durations) for phase, durations in sorted(phase_durations.items())}
+    by_phase = {
+        phase: _duration_summary(durations)
+        for phase, durations in sorted(phase_durations.items())
+    }
     calibration_total = _summary_float(
         cast(Mapping[str, object], by_phase.get("calibration_steps", {})),
         "total_duration_ms",
@@ -748,10 +901,20 @@ def _aggregate_runs(run_results: Sequence[ProfileRunResult]) -> dict[str, object
 
     focused = {}
     for method in FOCUSED_CALIBRATION_METHODS:
-        all_summary = cast(Mapping[str, object], by_method.get(method, _duration_summary([])))
-        calibration_summary = cast(Mapping[str, object], by_calibration_method.get(method, _duration_summary([])))
-        extraction_summary = cast(Mapping[str, object], by_extraction_method.get(method, _duration_summary([])))
-        calibration_method_total = _summary_float(calibration_summary, "total_duration_ms")
+        all_summary = cast(
+            Mapping[str, object], by_method.get(method, _duration_summary([]))
+        )
+        calibration_summary = cast(
+            Mapping[str, object],
+            by_calibration_method.get(method, _duration_summary([])),
+        )
+        extraction_summary = cast(
+            Mapping[str, object],
+            by_extraction_method.get(method, _duration_summary([])),
+        )
+        calibration_method_total = _summary_float(
+            calibration_summary, "total_duration_ms"
+        )
         focused[method] = {
             "all_phases": dict(all_summary),
             "calibration_phase": dict(calibration_summary),
@@ -808,7 +971,9 @@ def _run_profile_repeats(
                 repeat_output_root=repeat_root,
                 elapsed_wall_ms=elapsed_wall_ms,
                 kernel_result=kernel_result,
-                histogram_match_calls=tuple(dict(call) for call in histogram_match_calls),
+                histogram_match_calls=tuple(
+                    dict(call) for call in histogram_match_calls
+                ),
             )
         )
     return results
@@ -843,16 +1008,29 @@ def build_profile_payload(
             repeats=repeats,
             output_dir=output_dir,
         )
-        first_timing = cast(Mapping[str, Any], run_results[0].kernel_result["preprocessing_timing"])
+        first_timing = cast(
+            Mapping[str, Any], run_results[0].kernel_result["preprocessing_timing"]
+        )
         if first_timing["schema_name"] != NATIVE_PREPROCESSING_TIMING_SCHEMA_NAME:
-            raise ValueError("Native preprocessing timing schema drifted while profiling calibration")
-        if int(first_timing["schema_version"]) != NATIVE_PREPROCESSING_TIMING_SCHEMA_VERSION:
-            raise ValueError("Native preprocessing timing schema version drifted while profiling calibration")
+            raise ValueError(
+                "Native preprocessing timing schema drifted while profiling calibration"
+            )
+        if (
+            int(first_timing["schema_version"])
+            != NATIVE_PREPROCESSING_TIMING_SCHEMA_VERSION
+        ):
+            raise ValueError(
+                "Native preprocessing timing schema version drifted while profiling calibration"
+            )
 
         repeats_payload = []
         for result in run_results:
-            timing = cast(Mapping[str, Any], result.kernel_result["preprocessing_timing"])
-            histogram_match_calls = [dict(call) for call in result.histogram_match_calls]
+            timing = cast(
+                Mapping[str, Any], result.kernel_result["preprocessing_timing"]
+            )
+            histogram_match_calls = [
+                dict(call) for call in result.histogram_match_calls
+            ]
             repeats_payload.append(
                 {
                     "repeat_index": result.repeat_index,
@@ -864,7 +1042,9 @@ def build_profile_payload(
                     "output_files": list(result.kernel_result["output_files"]),
                     "timing": timing,
                     "histogram_match_calls": histogram_match_calls,
-                    "histogram_match_profile": _summarize_histogram_calls(histogram_match_calls),
+                    "histogram_match_profile": _summarize_histogram_calls(
+                        histogram_match_calls
+                    ),
                 }
             )
 
@@ -872,7 +1052,9 @@ def build_profile_payload(
             {
                 "fov_id": int(fov_id),
                 "round_order": list(first_timing["round_order"]),
-                "target_rounds": None if target_rounds is None else [int(round_id) for round_id in target_rounds],
+                "target_rounds": None
+                if target_rounds is None
+                else [int(round_id) for round_id in target_rounds],
                 "repeats": repeats_payload,
                 "clean_output_equivalence": _compare_repeat_outputs(run_results),
                 "summary": _aggregate_runs(run_results),
@@ -889,13 +1071,16 @@ def build_profile_payload(
             "candidate_commit": candidate_commit,
             "git_commit": candidate_commit,
             "config_path": str(config_path.resolve()),
-            "config_sha256": getattr(config, "config_sha256", None),
-            "validation_worktree": None if validation_worktree is None else str(validation_worktree),
+            "validation_worktree": None
+            if validation_worktree is None
+            else str(validation_worktree),
         },
         "profile_configuration": {
             "output_dir": str(output_dir),
             "fov_ids": [int(fov_id) for fov_id in fov_ids],
-            "target_rounds": None if target_rounds is None else [int(round_id) for round_id in target_rounds],
+            "target_rounds": None
+            if target_rounds is None
+            else [int(round_id) for round_id in target_rounds],
             "repeats": int(repeats),
             "preprocessing_sequence": [
                 {
@@ -944,7 +1129,6 @@ def render_profile_markdown(payload: Mapping[str, object]) -> str:
         f"- Baseline commit: `{source.get('baseline_commit') or 'not provided'}`",
         f"- Candidate commit: `{source.get('candidate_commit') or source.get('git_commit') or 'unknown'}`",
         f"- Config path: `{source.get('config_path')}`",
-        f"- Config SHA256: `{source.get('config_sha256') or 'unknown'}`",
         f"- Validation worktree: `{source.get('validation_worktree') or 'not provided'}`",
         "",
         "## Profile Configuration",
@@ -970,7 +1154,9 @@ def render_profile_markdown(payload: Mapping[str, object]) -> str:
         summary = cast(Mapping[str, object], fov["summary"])
         by_phase = cast(Mapping[str, object], summary["by_phase"])
         focused = cast(Mapping[str, object], summary["focused_methods"])
-        histogram_profile = cast(Mapping[str, object], summary["histogram_match_profile"])
+        histogram_profile = cast(
+            Mapping[str, object], summary["histogram_match_profile"]
+        )
         histogram_by_scope = cast(Mapping[str, object], histogram_profile["by_scope"])
         lines.extend(
             [
@@ -990,8 +1176,12 @@ def render_profile_markdown(payload: Mapping[str, object]) -> str:
         )
         for method in FOCUSED_CALIBRATION_METHODS:
             method_summary = cast(Mapping[str, object], focused[method])
-            calibration_summary = cast(Mapping[str, object], method_summary["calibration_phase"])
-            extraction_summary = cast(Mapping[str, object], method_summary["extraction_phase"])
+            calibration_summary = cast(
+                Mapping[str, object], method_summary["calibration_phase"]
+            )
+            extraction_summary = cast(
+                Mapping[str, object], method_summary["extraction_phase"]
+            )
             lines.append(
                 "| {method} | {cal_count} | {cal_total} | {cal_mean} | {ext_count} | {ext_total} | {ext_mean} | {percent} |".format(
                     method=method,
@@ -1016,8 +1206,12 @@ def render_profile_markdown(payload: Mapping[str, object]) -> str:
         for scope, raw_scope_summary in sorted(histogram_by_scope.items()):
             scope_summary = cast(Mapping[str, object], raw_scope_summary)
             duration = cast(Mapping[str, object], scope_summary["duration_ms"])
-            matched_duration = cast(Mapping[str, object], scope_summary["matched_duration_ms"])
-            no_ref_duration = cast(Mapping[str, object], scope_summary["no_reference_noop_duration_ms"])
+            matched_duration = cast(
+                Mapping[str, object], scope_summary["matched_duration_ms"]
+            )
+            no_ref_duration = cast(
+                Mapping[str, object], scope_summary["no_reference_noop_duration_ms"]
+            )
             lines.append(
                 "| {scope} | {calls} | {matches} | {no_refs} | {total_ms} | {match_total_ms} | {match_median_ms} | {no_ref_total_ms} | {no_ref_median_ms} | `{input_dtypes}` | `{output_dtypes}` | `{input_shapes}` |".format(
                     scope=scope,
@@ -1044,13 +1238,15 @@ def render_profile_markdown(payload: Mapping[str, object]) -> str:
             "",
             "## Real-Data Validation Artifact Expectations",
             "",
-            "When running under `/media/zenglab/result/zhui/Leica_deconv_test_260106-worktrees/pystar-next`, keep the PyStar source fixed via `PYTHONPATH=/media/zenglab/result/zhui/PyStar` and write the JSON/Markdown artifacts to a validation-only directory. The validation report should record source commit, config path/hash, FOV/round/channel surface, JSON/Markdown profile artifact paths, clean TIFF paths, clean-output equivalence by shape/dtype/hash or array contents, histogram scope totals, reference/no-reference counts, calibration total, extraction total, volume total, wall time, and any cache/warmup drift.",
+            "When running under `/media/zenglab/result/zhui/Leica_deconv_test_260106-worktrees/pystar-next`, keep the PyStar source fixed via `PYTHONPATH=/media/zenglab/result/zhui/PyStar` and write the JSON/Markdown artifacts to a validation-only directory. The validation report should record source commit, config path, FOV/round/channel surface, JSON/Markdown profile artifact paths, clean TIFF paths, clean-output equivalence by shape/dtype and direct content comparison, histogram scope totals, reference/no-reference counts, calibration total, extraction total, volume total, wall time, and any cache/warmup drift.",
         ]
     )
     return "\n".join(lines) + "\n"
 
 
-def write_profile_artifacts(payload: dict[str, object], output_dir: Path) -> tuple[Path, Path]:
+def write_profile_artifacts(
+    payload: dict[str, object], output_dir: Path
+) -> tuple[Path, Path]:
     output_dir = _prepare_profile_output_dir(output_dir)
     json_path = output_dir / CALIBRATION_PROFILE_FILENAMES["json"]
     markdown_path = output_dir / CALIBRATION_PROFILE_FILENAMES["markdown"]
@@ -1059,14 +1255,22 @@ def write_profile_artifacts(payload: dict[str, object], output_dir: Path) -> tup
     _reject_symlink_components(json_path, field_name="profile JSON path")
     _reject_symlink_components(markdown_path, field_name="profile Markdown path")
     _reject_symlink_components(temp_json_path, field_name="temporary profile JSON path")
-    _reject_symlink_components(temp_markdown_path, field_name="temporary profile Markdown path")
+    _reject_symlink_components(
+        temp_markdown_path, field_name="temporary profile Markdown path"
+    )
     _assert_path_within(json_path, output_dir, field_name="profile JSON path")
     _assert_path_within(markdown_path, output_dir, field_name="profile Markdown path")
-    _assert_path_within(temp_json_path, output_dir, field_name="temporary profile JSON path")
-    _assert_path_within(temp_markdown_path, output_dir, field_name="temporary profile Markdown path")
+    _assert_path_within(
+        temp_json_path, output_dir, field_name="temporary profile JSON path"
+    )
+    _assert_path_within(
+        temp_markdown_path, output_dir, field_name="temporary profile Markdown path"
+    )
     write_backend_metadata(temp_json_path, payload)
     _ = temp_json_path.replace(json_path)
-    _ = temp_markdown_path.write_text(render_profile_markdown(payload), encoding="utf-8")
+    _ = temp_markdown_path.write_text(
+        render_profile_markdown(payload), encoding="utf-8"
+    )
     _ = temp_markdown_path.replace(markdown_path)
     return json_path, markdown_path
 
@@ -1105,7 +1309,9 @@ def main() -> None:
             "and verifies clean-output equivalence across repeats."
         )
     )
-    _ = parser.add_argument("--config", required=True, type=Path, help="Experiment YAML config to profile.")
+    _ = parser.add_argument(
+        "--config", required=True, type=Path, help="Experiment YAML config to profile."
+    )
     _ = parser.add_argument(
         "--output-dir",
         required=True,
@@ -1122,7 +1328,12 @@ def main() -> None:
         default=None,
         help="Optional comma-separated round ids for a focused surface. Defaults to all configured rounds.",
     )
-    _ = parser.add_argument("--repeats", type=int, default=3, help="Repeat count for paired/interleaved timing.")
+    _ = parser.add_argument(
+        "--repeats",
+        type=int,
+        default=3,
+        help="Repeat count for paired/interleaved timing.",
+    )
     _ = parser.add_argument(
         "--baseline-commit",
         default=None,

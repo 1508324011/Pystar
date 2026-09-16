@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -30,7 +29,9 @@ class _FakeLoader:
     volumes: dict[tuple[int, int], NDArray[Any]]
     root: Path
 
-    def __init__(self, volumes: dict[tuple[int, int], NDArray[Any]], root: Path) -> None:
+    def __init__(
+        self, volumes: dict[tuple[int, int], NDArray[Any]], root: Path
+    ) -> None:
         self.volumes = volumes
         self.root = root
 
@@ -45,7 +46,9 @@ class _FakeLoader:
 
 
 def _step(method: str, params: dict[str, Any] | None = None) -> PreprocessingStep:
-    return PreprocessingStep(method=method, provider="native", params={} if params is None else params)
+    return PreprocessingStep(
+        method=method, provider="native", params={} if params is None else params
+    )
 
 
 def _config(tmp_path: Path, sequence: list[PreprocessingStep]) -> Any:
@@ -77,18 +80,12 @@ def _volumes() -> dict[tuple[int, int], NDArray[Any]]:
     return volumes
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _writer_for_root(sanitizer: DataSanitizer, output_root: Path, fov_id: int):
     def write(img: Any, round_id: int, channel_id: int) -> Path:
         paths = get_fov_output_structure(output_root, fov_id)
-        path = paths["cleaned"] / sanitizer._flat_clean_filename(fov_id, round_id, channel_id)
+        path = paths["cleaned"] / sanitizer._flat_clean_filename(
+            fov_id, round_id, channel_id
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
         tifffile.imwrite(path, img, compression="zlib")
         return path
@@ -200,7 +197,9 @@ def test_morphology_2d_behavior_is_unchanged_by_worker_parameter() -> None:
 
 
 @pytest.mark.parametrize("workers", [0, -1, True, 1.5, "2"])
-def test_morphology_parallel_workers_fail_loudly_for_invalid_values(workers: Any) -> None:
+def test_morphology_parallel_workers_fail_loudly_for_invalid_values(
+    workers: Any,
+) -> None:
     image = np.ones((2, 8, 8), dtype=np.float32)
 
     with pytest.raises(ValueError, match="workers must be a positive integer"):
@@ -223,7 +222,9 @@ def test_morphology_parallel_path_uses_private_scratch_per_remaining_slice(
         retained_scratch.append(cast(tuple[NDArray[Any], NDArray[Any]], scratch))
         return scratch
 
-    monkeypatch.setattr(preprocessing_module, "_morpho_reconstruction_contrast_scratch", spy_scratch)
+    monkeypatch.setattr(
+        preprocessing_module, "_morpho_reconstruction_contrast_scratch", spy_scratch
+    )
 
     serial = op_morpho_reconstruction_contrast(
         cast(Any, image),
@@ -252,7 +253,9 @@ def test_native_kernel_clean_tiffs_match_serial_and_parallel_morphology(
 ) -> None:
     serial_sequence = [
         _step("min_max_normalize"),
-        _step("morpho_reconstruction_contrast", {"radius": 2, "downsample_factor": 0.5}),
+        _step(
+            "morpho_reconstruction_contrast", {"radius": 2, "downsample_factor": 0.5}
+        ),
     ]
     parallel_sequence = [
         _step("min_max_normalize"),
@@ -282,18 +285,27 @@ def test_native_kernel_clean_tiffs_match_serial_and_parallel_morphology(
         output_writer=_writer_for_root(parallel_sanitizer, tmp_path / "parallel", 1),
     )
 
-    serial_files = {Path(path).name: Path(path) for path in cast(list[str], serial["output_files"])}
-    parallel_files = {Path(path).name: Path(path) for path in cast(list[str], parallel["output_files"])}
-    assert set(serial_files) == set(parallel_files) == {
-        "clean_fov_1_round_1_ch_0.tif",
-        "clean_fov_1_round_1_ch_1.tif",
-        "clean_fov_1_round_2_ch_0.tif",
-        "clean_fov_1_round_2_ch_1.tif",
+    serial_files = {
+        Path(path).name: Path(path) for path in cast(list[str], serial["output_files"])
     }
+    parallel_files = {
+        Path(path).name: Path(path)
+        for path in cast(list[str], parallel["output_files"])
+    }
+    assert (
+        set(serial_files)
+        == set(parallel_files)
+        == {
+            "clean_fov_1_round_1_ch_0.tif",
+            "clean_fov_1_round_1_ch_1.tif",
+            "clean_fov_1_round_2_ch_0.tif",
+            "clean_fov_1_round_2_ch_1.tif",
+        }
+    )
 
     for name, serial_path in serial_files.items():
         parallel_path = parallel_files[name]
-        assert _sha256_file(parallel_path) == _sha256_file(serial_path)
+        assert parallel_path.read_bytes() == serial_path.read_bytes()
         serial_array = tifffile.imread(serial_path)
         parallel_array = tifffile.imread(parallel_path)
         assert serial_array.dtype == np.uint8

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,7 +30,9 @@ class _FakeLoader:
     volumes: dict[tuple[int, int], NDArray[Any]]
     root: Path
 
-    def __init__(self, volumes: dict[tuple[int, int], NDArray[Any]], root: Path) -> None:
+    def __init__(
+        self, volumes: dict[tuple[int, int], NDArray[Any]], root: Path
+    ) -> None:
         self.volumes = volumes
         self.root = root
 
@@ -46,7 +47,9 @@ class _FakeLoader:
 
 
 def _step(method: str, params: dict[str, Any] | None = None) -> PreprocessingStep:
-    return PreprocessingStep(method=method, provider="native", params={} if params is None else params)
+    return PreprocessingStep(
+        method=method, provider="native", params={} if params is None else params
+    )
 
 
 def _config(
@@ -94,25 +97,21 @@ def _volumes() -> dict[tuple[int, int], NDArray[Any]]:
     return volumes
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _writer_for_root(sanitizer: DataSanitizer, output_root: Path, fov_id: int):
     def write(img: Any, round_id: int, channel_id: int) -> Path:
         paths = get_fov_output_structure(output_root, fov_id)
-        path = paths["cleaned"] / sanitizer._flat_clean_filename(fov_id, round_id, channel_id)
+        path = paths["cleaned"] / sanitizer._flat_clean_filename(
+            fov_id, round_id, channel_id
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
         tifffile.imwrite(path, img, compression="zlib")
         return path
 
     def planned_output_path(round_id: int, channel_id: int) -> Path:
         paths = get_fov_output_structure(output_root, fov_id)
-        return paths["cleaned"] / sanitizer._flat_clean_filename(fov_id, round_id, channel_id)
+        return paths["cleaned"] / sanitizer._flat_clean_filename(
+            fov_id, round_id, channel_id
+        )
 
     return preprocessing_module.NativeOutputWriterWithPlanner(
         write=write,
@@ -130,7 +129,9 @@ def test_native_volume_workers_default_path_remains_serial(
 
     def fail_if_parallel(*args: Any, **kwargs: Any) -> list[Any]:
         _ = (args, kwargs)
-        raise AssertionError("default native preprocessing path must not enter volume-parallel executor")
+        raise AssertionError(
+            "default native preprocessing path must not enter volume-parallel executor"
+        )
 
     monkeypatch.setattr(sanitizer, "_run_native_volume_parallel", fail_if_parallel)
 
@@ -153,7 +154,10 @@ def test_native_serial_missing_inter_round_reference_preserves_histogram_noop(
     tmp_path: Path,
     native_volume_workers: int | None,
 ) -> None:
-    sequence = [_step("min_max_normalize"), _step("histogram_match", {"scope": "inter_round"})]
+    sequence = [
+        _step("min_max_normalize"),
+        _step("histogram_match", {"scope": "inter_round"}),
+    ]
     oracle_sequence = [_step("min_max_normalize")]
     fake_loader = cast(Any, _FakeLoader(_volumes(), tmp_path / "raw"))
     cfg = _config(tmp_path, sequence, native_volume_workers=native_volume_workers)
@@ -166,14 +170,18 @@ def test_native_serial_missing_inter_round_reference_preserves_histogram_noop(
         loader=fake_loader,
         sequence=sequence,
         target_rounds=[2],
-        output_writer=_writer_for_root(sanitizer, tmp_path / "serial_missing_inter_reference", 1),
+        output_writer=_writer_for_root(
+            sanitizer, tmp_path / "serial_missing_inter_reference", 1
+        ),
     )
     oracle = oracle_sanitizer._run_native_preprocessing_kernel(
         fov_id=1,
         loader=fake_loader,
         sequence=oracle_sequence,
         target_rounds=[2],
-        output_writer=_writer_for_root(oracle_sanitizer, tmp_path / "serial_missing_inter_reference_oracle", 1),
+        output_writer=_writer_for_root(
+            oracle_sanitizer, tmp_path / "serial_missing_inter_reference_oracle", 1
+        ),
     )
 
     assert [
@@ -181,14 +189,22 @@ def test_native_serial_missing_inter_round_reference_preserves_histogram_noop(
         for volume in result["preprocessing_timing"]["volumes"]
     ] == [(2, 0), (2, 1), (2, 2)]
 
-    result_files = {Path(path).name: Path(path) for path in cast(list[str], result["output_files"])}
-    oracle_files = {Path(path).name: Path(path) for path in cast(list[str], oracle["output_files"])}
+    result_files = {
+        Path(path).name: Path(path) for path in cast(list[str], result["output_files"])
+    }
+    oracle_files = {
+        Path(path).name: Path(path) for path in cast(list[str], oracle["output_files"])
+    }
     assert list(result_files) == list(oracle_files)
     for name, result_path in result_files.items():
-        np.testing.assert_array_equal(tifffile.imread(result_path), tifffile.imread(oracle_files[name]))
+        np.testing.assert_array_equal(
+            tifffile.imread(result_path), tifffile.imread(oracle_files[name])
+        )
 
 
-def test_native_preprocessing_plan_records_volume_dependency_contracts(tmp_path: Path) -> None:
+def test_native_preprocessing_plan_records_volume_dependency_contracts(
+    tmp_path: Path,
+) -> None:
     sequence = _histogram_sequence()
     cfg = _config(tmp_path, sequence, native_volume_workers=2)
     sanitizer = DataSanitizer(cast(Any, cfg))
@@ -216,7 +232,9 @@ def test_native_preprocessing_plan_records_volume_dependency_contracts(tmp_path:
     ]
 
     by_key = {item.key: item for item in plan.items}
-    round2_channel1 = by_key[preprocessing_module.NativeVolumeKey(round_id=2, channel_id=1)]
+    round2_channel1 = by_key[
+        preprocessing_module.NativeVolumeKey(round_id=2, channel_id=1)
+    ]
     assert round2_channel1.input_path == tmp_path / "raw" / "round2" / "ch1.tif"
     assert round2_channel1.planned_output_path == (
         Path(cfg.pipeline.output.directory)
@@ -236,12 +254,16 @@ def test_native_preprocessing_plan_records_volume_dependency_contracts(tmp_path:
         ),
     )
 
-    round1_channel0 = by_key[preprocessing_module.NativeVolumeKey(round_id=1, channel_id=0)]
+    round1_channel0 = by_key[
+        preprocessing_module.NativeVolumeKey(round_id=1, channel_id=0)
+    ]
     assert round1_channel0.produces_inter_round_reference is True
     assert round1_channel0.produces_intra_round_reference is True
 
 
-def test_native_volume_parallel_outputs_match_serial_reference_oracle(tmp_path: Path) -> None:
+def test_native_volume_parallel_outputs_match_serial_reference_oracle(
+    tmp_path: Path,
+) -> None:
     sequence = _histogram_sequence()
     fake_loader = cast(Any, _FakeLoader(_volumes(), tmp_path / "raw"))
     serial_cfg = _config(tmp_path, sequence)
@@ -264,21 +286,32 @@ def test_native_volume_parallel_outputs_match_serial_reference_oracle(tmp_path: 
         output_writer=_writer_for_root(parallel_sanitizer, tmp_path / "parallel", 1),
     )
 
-    serial_files = {Path(path).name: Path(path) for path in cast(list[str], serial["output_files"])}
-    parallel_files = {Path(path).name: Path(path) for path in cast(list[str], parallel["output_files"])}
-    assert list(serial_files) == list(parallel_files) == [
-        "clean_fov_1_round_1_ch_0.tif",
-        "clean_fov_1_round_1_ch_1.tif",
-        "clean_fov_1_round_1_ch_2.tif",
-        "clean_fov_1_round_2_ch_0.tif",
-        "clean_fov_1_round_2_ch_1.tif",
-        "clean_fov_1_round_2_ch_2.tif",
-    ]
+    serial_files = {
+        Path(path).name: Path(path) for path in cast(list[str], serial["output_files"])
+    }
+    parallel_files = {
+        Path(path).name: Path(path)
+        for path in cast(list[str], parallel["output_files"])
+    }
+    assert (
+        list(serial_files)
+        == list(parallel_files)
+        == [
+            "clean_fov_1_round_1_ch_0.tif",
+            "clean_fov_1_round_1_ch_1.tif",
+            "clean_fov_1_round_1_ch_2.tif",
+            "clean_fov_1_round_2_ch_0.tif",
+            "clean_fov_1_round_2_ch_1.tif",
+            "clean_fov_1_round_2_ch_2.tif",
+        ]
+    )
 
     for name, serial_path in serial_files.items():
         parallel_path = parallel_files[name]
-        assert _sha256_file(parallel_path) == _sha256_file(serial_path)
-        np.testing.assert_array_equal(tifffile.imread(parallel_path), tifffile.imread(serial_path))
+        assert parallel_path.read_bytes() == serial_path.read_bytes()
+        np.testing.assert_array_equal(
+            tifffile.imread(parallel_path), tifffile.imread(serial_path)
+        )
 
 
 def test_native_volume_parallel_result_order_is_deterministic_after_reordered_completion(
@@ -297,7 +330,9 @@ def test_native_volume_parallel_result_order_is_deterministic_after_reordered_co
             time.sleep(0.05)
         return original(item=item, **kwargs)
 
-    monkeypatch.setattr(sanitizer, "_load_and_run_native_volume_work_item", spy_load_and_run)
+    monkeypatch.setattr(
+        sanitizer, "_load_and_run_native_volume_work_item", spy_load_and_run
+    )
     result = sanitizer._run_native_preprocessing_kernel(
         fov_id=1,
         loader=cast(Any, _FakeLoader(_volumes(), tmp_path / "raw")),
@@ -320,11 +355,15 @@ def test_native_volume_parallel_result_order_is_deterministic_after_reordered_co
 
 @pytest.mark.parametrize("workers", [0, -1, True, 1.5, "2"])
 def test_native_volume_worker_config_rejects_invalid_values(workers: Any) -> None:
-    with pytest.raises(ValueError, match="native_volume_workers must be a positive integer"):
+    with pytest.raises(
+        ValueError, match="native_volume_workers must be a positive integer"
+    ):
         _ = PreprocessingConfig(sequence=[_step("none")], native_volume_workers=workers)
 
 
-def test_native_reference_plan_fails_loudly_when_required_reference_round_is_absent(tmp_path: Path) -> None:
+def test_native_reference_plan_fails_loudly_when_required_reference_round_is_absent(
+    tmp_path: Path,
+) -> None:
     sequence = _histogram_sequence()
     cfg = _config(tmp_path, sequence, native_volume_workers=2)
     sanitizer = DataSanitizer(cast(Any, cfg))
@@ -335,7 +374,9 @@ def test_native_reference_plan_fails_loudly_when_required_reference_round_is_abs
             loader=cast(Any, _FakeLoader(_volumes(), tmp_path / "raw")),
             sequence=sequence,
             target_rounds=[2],
-            output_writer=_writer_for_root(sanitizer, tmp_path / "missing_reference", 1),
+            output_writer=_writer_for_root(
+                sanitizer, tmp_path / "missing_reference", 1
+            ),
         )
 
 

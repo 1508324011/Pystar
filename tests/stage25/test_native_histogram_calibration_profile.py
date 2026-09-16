@@ -13,7 +13,6 @@ from skimage import exposure
 
 from pystar.infrastructure import PreprocessingStep, SampleTask
 from pystar.preprocessing import op_histogram_match
-
 from scripts.profile_native_preprocessing_calibration import (
     CALIBRATION_PROFILE_SCHEMA_NAME,
     CALIBRATION_PROFILE_SCHEMA_VERSION,
@@ -25,7 +24,9 @@ from scripts.profile_native_preprocessing_calibration import (
 
 
 def _step(method: str, params: dict[str, Any] | None = None) -> PreprocessingStep:
-    return PreprocessingStep(method=method, provider="native", params={} if params is None else params)
+    return PreprocessingStep(
+        method=method, provider="native", params={} if params is None else params
+    )
 
 
 def _config(tmp_path: Path, sequence: list[PreprocessingStep]) -> Any:
@@ -47,7 +48,6 @@ def _config(tmp_path: Path, sequence: list[PreprocessingStep]) -> Any:
     return SimpleNamespace(
         dataset=dataset,
         pipeline=pipeline,
-        config_sha256="sha256:stage25-test-config",
         config_source_path=tmp_path / "config.yaml",
     )
 
@@ -56,10 +56,17 @@ def _write_raw_fixture(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     for round_id in (1, 2):
         for channel_id in (0, 1):
-            path = raw_root / f"round{round_id}" / "Position1" / f"image_ch{channel_id:02d}.tif"
+            path = (
+                raw_root
+                / f"round{round_id}"
+                / "Position1"
+                / f"image_ch{channel_id:02d}.tif"
+            )
             path.parent.mkdir(parents=True, exist_ok=True)
             base = round_id * 50 + channel_id * 11
-            image = (np.arange(12, dtype=np.uint8).reshape(1, 3, 4) + base).astype(np.uint8)
+            image = (np.arange(12, dtype=np.uint8).reshape(1, 3, 4) + base).astype(
+                np.uint8
+            )
             tifffile.imwrite(path, image)
 
 
@@ -75,7 +82,9 @@ def _histogram_sequence() -> list[PreprocessingStep]:
     ]
 
 
-def test_histogram_profile_attributes_scope_reference_dtype_shape_and_noops(tmp_path: Path) -> None:
+def test_histogram_profile_attributes_scope_reference_dtype_shape_and_noops(
+    tmp_path: Path,
+) -> None:
     _write_raw_fixture(tmp_path)
     cfg = _config(tmp_path, _histogram_sequence())
 
@@ -124,7 +133,9 @@ def test_histogram_profile_attributes_scope_reference_dtype_shape_and_noops(tmp_
     assert all(call["reference_shape"] is None for call in no_reference_calls)
 
 
-def test_histogram_profile_preserves_byte_equivalent_clean_repeat_outputs(tmp_path: Path) -> None:
+def test_histogram_profile_preserves_byte_equivalent_clean_repeat_outputs(
+    tmp_path: Path,
+) -> None:
     _write_raw_fixture(tmp_path)
     cfg = _config(tmp_path, _histogram_sequence())
 
@@ -152,15 +163,22 @@ def test_histogram_profile_preserves_byte_equivalent_clean_repeat_outputs(tmp_pa
     repeats = cast(Sequence[Mapping[str, Any]], fov_payload["repeats"])
     assert len(repeats) == 2
     for repeat in repeats:
-        assert cast(Mapping[str, Any], repeat["histogram_match_profile"])["call_count"] == 8
-        output_files = [Path(path) for path in cast(Sequence[str], repeat["output_files"])]
+        assert (
+            cast(Mapping[str, Any], repeat["histogram_match_profile"])["call_count"]
+            == 8
+        )
+        output_files = [
+            Path(path) for path in cast(Sequence[str], repeat["output_files"])
+        ]
         assert all(path.exists() for path in output_files)
         assert all(path.name.startswith("clean_fov_1_round_") for path in output_files)
 
     assert not Path(cfg.pipeline.output.directory).exists()
 
 
-def test_histogram_profile_markdown_reports_top_level_and_histogram_schemas(tmp_path: Path) -> None:
+def test_histogram_profile_markdown_reports_top_level_and_histogram_schemas(
+    tmp_path: Path,
+) -> None:
     _write_raw_fixture(tmp_path)
     cfg = _config(tmp_path, _histogram_sequence())
     output_dir = tmp_path / "profile_artifacts"
@@ -199,16 +217,22 @@ def test_histogram_match_copy_false_keeps_float32_result_without_extra_copy(
         assert ref_img is reference
         return matched
 
-    monkeypatch.setattr("pystar.preprocessing.exposure.match_histograms", fake_match_histograms)
+    monkeypatch.setattr(
+        "pystar.preprocessing.exposure.match_histograms", fake_match_histograms
+    )
 
-    result = op_histogram_match(image, {"scope": "inter_round"}, {"ref_round_image": reference})
+    result = op_histogram_match(
+        image, {"scope": "inter_round"}, {"ref_round_image": reference}
+    )
 
     assert result is matched
     assert result.dtype == np.float32
     np.testing.assert_array_equal(result, matched)
 
 
-def test_histogram_match_copy_false_is_exact_equivalent_for_real_float32_inputs() -> None:
+def test_histogram_match_copy_false_is_exact_equivalent_for_real_float32_inputs() -> (
+    None
+):
     image = np.linspace(0.0, 1.0, 12, dtype=np.float32).reshape(3, 4)
     reference = np.flip(image, axis=1).copy()
     image_before = image.copy()
@@ -216,7 +240,9 @@ def test_histogram_match_copy_false_is_exact_equivalent_for_real_float32_inputs(
 
     raw_expected = exposure.match_histograms(image, reference)
     expected: NDArray[np.float32] = np.asarray(raw_expected, dtype=np.float32)
-    result = op_histogram_match(image, {"scope": "inter_round"}, {"ref_round_image": reference})
+    result = op_histogram_match(
+        image, {"scope": "inter_round"}, {"ref_round_image": reference}
+    )
 
     assert result.dtype == np.float32
     np.testing.assert_array_equal(result, expected)
@@ -227,6 +253,8 @@ def test_histogram_match_copy_false_is_exact_equivalent_for_real_float32_inputs(
 def test_histogram_match_no_reference_returns_input_without_copy() -> None:
     image = np.linspace(0.0, 1.0, 12, dtype=np.float32).reshape(3, 4)
 
-    result = op_histogram_match(image, {"scope": "inter_round"}, {"ref_round_image": None})
+    result = op_histogram_match(
+        image, {"scope": "inter_round"}, {"ref_round_image": None}
+    )
 
     assert result is image
