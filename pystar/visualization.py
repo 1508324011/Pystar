@@ -349,12 +349,17 @@ def overlay_rgb(img_ref: np.ndarray, img_mov: np.ndarray) -> np.ndarray:
 
 
 
-def inspect_spots_interactive(img, spots_df, z_plane, center=None, roi_size=200,output_path: Optional[Path] = None):
+def inspect_spots_interactive(
+    img, spots_df, z_plane, center=None, roi_size=200,
+    output_path: Optional[Path] = None, *, z_origins,
+):
     """
     1. 居中裁剪一个小的 ROI (Region of Interest)，不要看全图，全图什么都看不清。
     2. 只画出 Z 轴在当前层附近的点 (Z +/- 1)。
     3. 用空心圈而不是实心叉，这样能看到圈里面到底有没有东西。
     如果是 4D，会横向排列展示所有 Channel 的寻点结果。
+    z_plane 是数组层索引；z_origins 是每个通道数组首层的参考 Z 坐标。
+    点筛选与标题使用 z_origins[c] + z_plane，不修改 spot 坐标。
     """
     
     # 1. 维度标准化 (Normalize to 4D: C, Z, Y, X)
@@ -378,7 +383,9 @@ def inspect_spots_interactive(img, spots_df, z_plane, center=None, roi_size=200,
     x0, x1 = max(0, cx - roi_size//2), min(w, cx + roi_size//2)
 
     # 4. 遍历通道绘图
+    reference_planes = [origin + z_plane for origin in z_origins]
     for c, ax in enumerate(axes):
+        reference_z = reference_planes[c]
         # A. 提取当前通道的 ROI 图像
         # shape: (C, Z, Y, X) -> [c, z, y:y, x:x]
         img_roi = img_4d[c, z_plane, y0:y1, x0:x1]
@@ -393,7 +400,7 @@ def inspect_spots_interactive(img, spots_df, z_plane, center=None, roi_size=200,
 
         mask_pos = (spots_df['y'] >= y0) & (spots_df['y'] < y1) & \
                     (spots_df['x'] >= x0) & (spots_df['x'] < x1) & \
-                    (np.abs(spots_df['z'] - z_plane) <= 1)
+                    (np.abs(spots_df['z'] - reference_z) <= 1)
         
         sub_spots = spots_df[mask_c & mask_pos].copy()
         
@@ -404,7 +411,7 @@ def inspect_spots_interactive(img, spots_df, z_plane, center=None, roi_size=200,
         # D. 绘图 (点)
         local_y = sub_spots['y'] - y0
         local_x = sub_spots['x'] - x0
-        on_plane = np.isclose(sub_spots['z'], z_plane, atol=0.5)
+        on_plane = np.isclose(sub_spots['z'], reference_z, atol=0.5)
 
         # On Plane (Red)
         ax.scatter(local_x[on_plane], local_y[on_plane], 
@@ -413,12 +420,13 @@ def inspect_spots_interactive(img, spots_df, z_plane, center=None, roi_size=200,
         ax.scatter(local_x[~on_plane], local_y[~on_plane], 
                     s=60, facecolors='none', edgecolors='yellow', linewidth=1, linestyle='--', label='Neighbor')
         
-        ax.set_title(f"CH {c} | Z={z_plane}\nSpots: {len(sub_spots)}")
+        ax.set_title(f"CH {c} | Z={reference_z}\nSpots: {len(sub_spots)}")
         if c == 0: # 只在第一个图显示图例，避免遮挡
             ax.legend(loc='upper right', fontsize='small')
         ax.axis('off')
 
-    plt.suptitle(f"Inspection: Z={z_plane} | ROI Center: ({cy}, {cx})", fontsize=14)
+    z_label = ", ".join(str(z) for z in dict.fromkeys(reference_planes))
+    plt.suptitle(f"Inspection: Z={z_label} | ROI Center: ({cy}, {cx})", fontsize=14)
     if output_path:
         plt.savefig(output_path, dpi=150, bbox_inches='tight')
         plt.close()

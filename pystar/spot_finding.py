@@ -354,7 +354,7 @@ class SpotFinder:
 
             # 3. 收集 QC 图像 (只存中间层，节省内存)
             z_mid = vol.shape[0] // 2
-            qc_images[c] = vol[z_mid].copy()
+            qc_images[c] = (z_mid, vol[z_mid].copy())
 
             detection_volume = vol
             origin = (0, 0, 0)
@@ -511,16 +511,18 @@ class SpotFinder:
             qc_dir = paths["qc"]
 
             # 构造一个伪 4D 数组 (C, 1, H, W)
-            h, w = list(qc_images.values())[0].shape
+            h, w = list(qc_images.values())[0][1].shape
             viz_stack = np.zeros((len(channels), 1, h, w), dtype=np.float32)
+            z_origins = [0] * len(channels)
 
             for idx, c in enumerate(channels):
                 if c in qc_images:
-                    viz_stack[idx, 0, :, :] = qc_images[c]
+                    z_origins[idx], viz_stack[idx, 0, :, :] = qc_images[c]
             inspect_spots_interactive(
                 viz_stack,
                 df,
                 z_plane=0,
+                z_origins=z_origins,
                 roi_size=128,
                 output_path=qc_dir / f"spot_finding_qc_fov_{fov_id}.png",
             )
