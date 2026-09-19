@@ -510,7 +510,9 @@ pipeline:
 
     # Native Max3D 参数。当前 algorithm="peak_local_max" 时使用。
     peak_local_max:
-      # min_distance 当前保留在配置中，用于和旧实验配置保持结构一致；当前 Max3D regional-max 实现主要由连通域和阈值决定。
+      # Native: 平台质心的三维欧氏最小间距（像素，正整数）。
+      # 按强度降序保留；同强度按 z/y/x 升序。距离严格小于此值的候选被抑制。
+      # MATLAB provider 当前不使用此参数。
       min_distance: 2
 
       # 相对强度阈值。
@@ -519,7 +521,8 @@ pipeline:
       threshold_rel: 0.1
 
       # 是否排除边界候选点。
-      # 当前 native Max3D regional-max 路线允许边界 plateau；该字段仍保留在配置中供 provider/旧路径读取。
+      # Native: true 时排除各轴首尾 min_distance 个体素，触及该区域的平台整体移除。
+      # 先排除边界，再做间距抑制；false 允许边界平台。MATLAB 当前不使用此参数。
       exclude_border: true
 
   # ------------------------------------------

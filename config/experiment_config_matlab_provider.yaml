@@ -424,6 +424,7 @@ pipeline:
 
     # MATLAB max3d/peak_local_max 参数。
     # threshold_rel=0.1 对齐 2026-04-28 Experiment 1 和 MATLAB/STATE intensity_threshold=0.1。
+    # MATLAB 仅使用 threshold_rel；min_distance/exclude_border 仅在 native 生效。
     peak_local_max:
       min_distance: 2
       threshold_rel: 0.1

@@ -1124,8 +1124,10 @@ class PeakLocalMaxConfig(BaseModel):
     is interpreted relative to the image dtype range.
     """
 
-    min_distance: int = 3
+    # Native: Euclidean centroid separation in pixels; MATLAB ignores this.
+    min_distance: StrictInt = Field(default=3, ge=1)
     threshold_rel: float = 0.05
+    # Native: remove entire plateaus touching a min_distance-wide border band.
     exclude_border: bool = True
     model_config = ConfigDict(frozen=True)
 

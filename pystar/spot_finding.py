@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 from scipy import ndimage
+from scipy.spatial import KDTree
 from skimage.feature import blob_dog
 from skimage.morphology import local_maxima
 
@@ -156,16 +157,21 @@ def _threshold_reference_value(vol_3d: NDArray[np.generic]) -> float:
 
 
 def _detect_max3d_regional_maxima(
-    vol_3d: NDArray[np.generic], threshold_rel: float
+    vol_3d: NDArray[np.generic], threshold_rel: float, *,
+    min_distance: int, exclude_border: bool,
 ) -> pd.DataFrame:
     """Detect native Max3D spots as 26-connected regional maxima.
 
     The detector returns one spot per connected plateau rather than one spot per
     bright voxel. The plateau is summarized by a geometric centroid in `z, y, x`
     pixel coordinates and by the maximum voxel intensity inside that plateau.
-    This mirrors the STATE/MATLAB max3d interpretation closely enough for the
-    Python-native baseline while preserving PyStar's canonical spot table schema.
+    Native spatial filtering first removes whole border-touching plateaus,
+    then greedily retains centroids by descending intensity (ties: z/y/x).
+    Only distances strictly below min_distance are suppressed. MATLAB does
+    not apply these spatial filters.
     """
+    if isinstance(min_distance, bool) or not isinstance(min_distance, (int, np.integer)) or min_distance < 1:
+        raise ValueError("min_distance must be a positive integer")
     abs_thresh = threshold_rel * _threshold_reference_value(vol_3d)
     regional_max_mask = np.asarray(
         local_maxima(vol_3d, connectivity=3, allow_borders=True), dtype=bool
@@ -181,14 +187,39 @@ def _detect_max3d_regional_maxima(
         return _empty_spots_dataframe()
 
     indices = np.arange(1, n_spots + 1)
+    if exclude_border:
+        bounds = ndimage.find_objects(labeled)
+        indices = np.asarray([
+            label_id for label_id, box in enumerate(bounds, start=1)
+            if box is not None and all(
+                axis_slice.start >= min_distance
+                and axis_slice.stop <= size - min_distance
+                for axis_slice, size in zip(box, vol_3d.shape, strict=True)
+            )
+        ], dtype=np.int64)
+        if indices.size == 0:
+            return _empty_spots_dataframe()
     geometric_centroids = ndimage.center_of_mass(
         mask.astype(np.uint8), labeled, indices
     )
     max_intensities = ndimage.maximum(vol_3d, labeled, indices)
 
-    coords = np.asarray(geometric_centroids, dtype=np.float32)
+    coords = np.asarray(geometric_centroids, dtype=np.float64)
+    intensities = np.asarray(max_intensities, dtype=np.float32)
+    order = np.lexsort((coords[:, 2], coords[:, 1], coords[:, 0], -intensities))
+    tree = KDTree(coords)
+    suppressed = np.zeros(len(coords), dtype=bool)
+    kept = []
+    for idx in order:
+        if suppressed[idx]:
+            continue
+        kept.append(idx)
+        neighbors = np.asarray(tree.query_ball_point(coords[idx], min_distance), dtype=np.int64)
+        distances = np.linalg.norm(coords[neighbors] - coords[idx], axis=1)
+        suppressed[neighbors[distances < min_distance]] = True
+    coords = coords[kept].astype(np.float32)
     df = pd.DataFrame({"z": coords[:, 0], "y": coords[:, 1], "x": coords[:, 2]})
-    df["intensity"] = np.asarray(max_intensities, dtype=np.float32)
+    df["intensity"] = intensities[kept]
     return df
 
 
@@ -653,7 +684,10 @@ class SpotFinder:
     def _run_peak_local_max(self, vol_3d):
         """Run the native Max3D regional-maxima baseline on one 3D volume."""
         params = self.spot_cfg.peak_local_max
-        return _detect_max3d_regional_maxima(vol_3d, params.threshold_rel)
+        return _detect_max3d_regional_maxima(
+            vol_3d, params.threshold_rel,
+            min_distance=params.min_distance, exclude_border=params.exclude_border,
+        )
 
 
 def _run_algo_on_channels(vol, run_fn):
@@ -693,19 +727,20 @@ def _run_algo_on_channels(vol, run_fn):
     return pd.concat(all_dfs, ignore_index=True)
 
 
-def detect_spots_max3d(vol_3d, threshold=0.05, min_dist=3):
+def detect_spots_max3d(vol_3d, threshold=0.05, min_dist=3, exclude_border=True):
     """
     Notebook helper for native Max3D regional-maxima detection.
 
     Pass an in-memory `(z, y, x)` volume or `(channel, z, y, x)` stack and get a
-    `z, y, x, channel` table back. `min_dist` is kept as a historical call
-    parameter; the current Max3D implementation uses 26-connected regional
-    maxima and therefore does not suppress neighboring plateaus by distance.
+    `z, y, x, channel` table back. `min_dist` is the minimum Euclidean
+    centroid distance in pixels. With `exclude_border`, discard whole plateaus
+    touching the first or last `min_dist` voxels of any axis.
     """
-    _ = min_dist
 
     def _logic(vol_3d):
-        df = _detect_max3d_regional_maxima(vol_3d, threshold)
+        df = _detect_max3d_regional_maxima(
+            vol_3d, threshold, min_distance=min_dist, exclude_border=exclude_border
+        )
         return df[["z", "y", "x"]]
 
     return _run_algo_on_channels(vol_3d, _logic)

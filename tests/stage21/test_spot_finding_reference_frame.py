@@ -64,7 +64,7 @@ def test_detection_round_is_warped_before_finding_spots(
         provider=provider,
         algorithm="peak_local_max",
         reference_round=2,
-        peak_local_max=SimpleNamespace(threshold_rel=0.1),
+        peak_local_max=SimpleNamespace(threshold_rel=0.1, min_distance=1, exclude_border=False),
     )
     cfg = SimpleNamespace(
         dataset=SimpleNamespace(channel_roles={0: "seq"}),
@@ -91,7 +91,9 @@ def test_detection_round_is_warped_before_finding_spots(
 
     def matlab_detector(image, **kwargs):
         seen_volumes.append(image.copy())
-        return _detect_max3d_regional_maxima(image, 0.1), None
+        return _detect_max3d_regional_maxima(
+            image, 0.1, min_distance=1, exclude_border=False
+        ), None
 
     if provider == "matlab":
         monkeypatch.setattr(finder, "_run_matlab_spot_finding", matlab_detector)
@@ -117,12 +119,14 @@ def test_reference_round_preserves_float32_plateau_coordinates_and_csv(
     volume = np.zeros((3, 5, 6), dtype=np.uint8)
     volume[1, 1, 1:4] = 200
     volume[1, 2, 1:3] = 200
-    expected = _detect_max3d_regional_maxima(volume, 0.1)
+    expected = _detect_max3d_regional_maxima(
+        volume, 0.1, min_distance=1, exclude_border=False
+    )
     spot_cfg = SimpleNamespace(
         provider="native",
         algorithm="peak_local_max",
         reference_round=1,
-        peak_local_max=SimpleNamespace(threshold_rel=0.1),
+        peak_local_max=SimpleNamespace(threshold_rel=0.1, min_distance=1, exclude_border=False),
     )
     finder = SpotFinder.__new__(SpotFinder)
     finder.cfg = SimpleNamespace(
