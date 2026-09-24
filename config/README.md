@@ -157,7 +157,7 @@ Transform manifest 使用 `numpy.load(..., allow_pickle=True)` 读取 Python-obj
 - `method: max_intensity`：按最大强度聚合候选点。
 - `peak_local_max.threshold_rel: 0.1`：当前参考阈值，与 MATLAB/STATE max3d 的 `intensity_threshold=0.1` 对齐。
 - Native `peak_local_max.min_distance: 2`：平台质心之间的三维欧氏最小间距，单位为像素（正整数，不按物理体素尺寸缩放）。按平台最大强度降序保留，同强度按 z/y/x 升序；仅被保留的点抑制距离严格小于该值的候选，等于该值可共存。
-- Native `exclude_border: true`：先剔除触及各轴首尾 `min_distance` 个体素的整个平台，再进行距离抑制；`false` 允许边界平台。平台坐标仍取几何中心，强度阈值仍使用严格大于比较。
+- Native `exclude_border: true`：先剔除触及 Y/X 首尾各 `min_distance` 像素的整个平台，不排除 Z 首尾层；然后进行三维距离抑制。`false` 允许 Y/X 边界平台。平台坐标仍取几何中心，强度阈值仍使用严格大于比较。
 - Notebook `detect_spots_max3d` 的 `min_dist` 使用相同间距规则，`exclude_border` 默认为 `true`。MATLAB provider 当前仅使用 `threshold_rel`，不使用上述两个空间参数。
 - 注意：这些参数开始生效后，沿用旧 YAML 重跑 native 会改变候选点数和坐标列表；历史结果不会自动更新。
 - `spotiflow` / `blob_dog`：备用算法参数，不是当前推荐参考路径。

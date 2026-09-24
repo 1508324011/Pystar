@@ -521,8 +521,8 @@ pipeline:
       threshold_rel: 0.1
 
       # 是否排除边界候选点。
-      # Native: true 时排除各轴首尾 min_distance 个体素，触及该区域的平台整体移除。
-      # 先排除边界，再做间距抑制；false 允许边界平台。MATLAB 当前不使用此参数。
+      # Native: true 时只排除 Y/X 首尾 min_distance 像素，触及该区域的平台整体移除；Z 首尾层保留。
+      # 先排除 Y/X 边界，再做三维间距抑制；false 允许 Y/X 边界平台。MATLAB 当前不使用此参数。
       exclude_border: true
 
   # ------------------------------------------

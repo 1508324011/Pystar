@@ -36,9 +36,27 @@ def test_equal_intensity_ties_use_zyx_and_only_retained_peaks_suppress():
     assert result.x.tolist() == [3, 7]
 
 
+def test_z_faces_are_not_excluded_by_xy_border_filter():
+    volume = np.zeros((11, 15, 15), dtype=np.uint8)
+    volume[0, 7, 7] = 200
+    volume[-1, 7, 7] = 180
+    result = detect(volume, distance=3, border=True)
+    assert result[["z", "y", "x"]].values.tolist() == [[0, 7, 7], [10, 7, 7]]
+    helper_result = detect_spots_max3d(
+        volume, threshold=0.15, min_dist=3, exclude_border=True
+    )
+    assert helper_result.z.tolist() == [0, 10]
+
+
+def test_one_z_plane_can_keep_spots_when_xy_is_interior():
+    volume = np.zeros((1, 15, 15), dtype=np.uint8)
+    volume[0, 7, 7] = 200
+    assert detect(volume, distance=3, border=True).z.tolist() == [0]
+
+
 @pytest.mark.parametrize("axis", [0, 1, 2])
 @pytest.mark.parametrize("upper", [False, True])
-def test_border_removes_entire_plateau_before_distance_suppression(axis, upper):
+def test_border_removes_xy_plateau_before_distance_suppression(axis, upper):
     volume = np.zeros((15, 15, 15), dtype=np.uint8)
     index: list[int | slice] = [7, 7, 7]
     index[axis] = slice(10, 13) if upper else slice(2, 5)
@@ -47,15 +65,19 @@ def test_border_removes_entire_plateau_before_distance_suppression(axis, upper):
     interior[axis] = 8 if upper else 6
     volume[tuple(interior)] = 100
     result = detect(volume, distance=3, border=True)
-    assert result[["z", "y", "x"]].values.tolist() == [interior]
+    if axis == 0:
+        # A Z-touching plateau remains, even when its centroid lies near Z edge.
+        assert len(result) == 2
+    else:
+        assert result[["z", "y", "x"]].values.tolist() == [interior]
     assert len(detect(volume, distance=3, border=False)) == 2
 
 
 def test_border_false_preserves_outer_plane_and_threshold_is_strict():
     volume = np.zeros((9, 9, 9), dtype=np.uint8)
-    volume[0, 4, 4] = 39
+    volume[4, 4, 0] = 39
     volume[4, 4, 4] = 38
-    assert detect(volume).z.tolist() == [0]
+    assert detect(volume).x.tolist() == [0]
     assert detect(volume, border=True).empty
 
 
@@ -64,10 +86,13 @@ def test_helper_honors_distance_and_explicit_border():
     volume[0, 5, 5] = 220
     volume[5, 5, 5] = 200
     volume[5, 5, 7] = 100
+    volume[5, 0, 5] = 180
     result = detect_spots_max3d(volume, threshold=0.15, min_dist=3)
-    assert result.x.tolist() == [5]
-    result = detect_spots_max3d(volume, threshold=0.15, min_dist=3, exclude_border=False)
     assert result.z.tolist() == [0, 5]
+    assert result.y.tolist() == [5, 5]
+    result = detect_spots_max3d(volume, threshold=0.15, min_dist=3, exclude_border=False)
+    assert result.z.tolist() == [0, 5, 5]
+    assert result.y.tolist() == [5, 5, 0]
 
 
 @pytest.mark.parametrize("distance", [0, -1, 1.5, True])

@@ -165,7 +165,7 @@ def _detect_max3d_regional_maxima(
     The detector returns one spot per connected plateau rather than one spot per
     bright voxel. The plateau is summarized by a geometric centroid in `z, y, x`
     pixel coordinates and by the maximum voxel intensity inside that plateau.
-    Native spatial filtering first removes whole border-touching plateaus,
+    Native spatial filtering first removes plateaus touching the Y/X border,
     then greedily retains centroids by descending intensity (ties: z/y/x).
     Only distances strictly below min_distance are suppressed. MATLAB does
     not apply these spatial filters.
@@ -194,7 +194,7 @@ def _detect_max3d_regional_maxima(
             if box is not None and all(
                 axis_slice.start >= min_distance
                 and axis_slice.stop <= size - min_distance
-                for axis_slice, size in zip(box, vol_3d.shape, strict=True)
+                for axis_slice, size in zip(box[1:], vol_3d.shape[1:], strict=True)
             )
         ], dtype=np.int64)
         if indices.size == 0:
@@ -734,7 +734,7 @@ def detect_spots_max3d(vol_3d, threshold=0.05, min_dist=3, exclude_border=True):
     Pass an in-memory `(z, y, x)` volume or `(channel, z, y, x)` stack and get a
     `z, y, x, channel` table back. `min_dist` is the minimum Euclidean
     centroid distance in pixels. With `exclude_border`, discard whole plateaus
-    touching the first or last `min_dist` voxels of any axis.
+    touching the first or last `min_dist` pixels of Y or X; Z faces are kept.
     """
 
     def _logic(vol_3d):
