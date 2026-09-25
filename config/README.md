@@ -93,7 +93,7 @@ MATLAB provider 不做静默 fallback：MATLAB runtime、MATLAB Engine、entrypo
 
 ### `pipeline.preprocessing`
 
-`sequence` 按顺序执行预处理步骤。每种方法只接受其支持的参数名与合法值，
+`sequence` 按顺序执行预处理步骤；预处理是 worker 的固定阶段，没有单独的 `enable` 开关。每种方法只接受其支持的参数名与合法值，
 拼写错误（如把 Gaussian 的 `sigma` 写为 `sigam`）会在配置加载时失败，不会静默采用默认值。
 Native 形态学参数为 `radius`、`downsample_factor`、`workers`；MATLAB 形态学参数为
 `radius`、`height`，省略时使用 MATLAB morphology 配置。
@@ -138,11 +138,9 @@ pipeline:
 - `global`：全局 3D phase correlation，当前 `provider: native`，`max_shift: 200`。
 - `local`：局部 `demons_3d` refinement，当前 `num_iter: 50`、`smoothing_sigma: 1.0`。
 - 默认 native 示例没有开启 local tiling；MATLAB-provider 示例显式开启 `local.params.demons_3d.use_tiling: true`、`sqrt_pieces: 4`、`tiling_layout_policy: matlab_subtile`，表示 full-FOV 覆盖下按 4x4 subtile 计算 local demons 后 stitch 回完整 flow。
-- `guards.reject_if_correlation_worse: true`：局部 refinement 如果让相关性变差，应拒绝该 refinement。
-- `save_displacement_fields`：保存位移场，便于后续 signal extraction 和调试。
-- `save_registered_images`：是否保存 registered image；默认关闭以减少输出体积。
+- `guards.reject_if_correlation_worse: true`：local 候选的中心区域 2D MIP Pearson 相关性严格低于 global-only 时，拒绝 local field，只应用已计算的全局平移；相等时保留 local。`false` 不按该指标拒绝。该指标不直接决定整份工件的 release-valid 状态。此项会改变未来触发拒绝条件的运行结果，不追溯修改或否定既有产物。
 
-Transform manifest 的每个轮次都必须包含 shape 为 `(3,)` 且所有分量有限的 `global_shift_3d`。只有局部稠密配准实际产生位移场时才写 `flow_3d` sidecar；非参考轮通常必须提供该 sidecar。唯一豁免是全局相关性低于阈值后显式写入 `registration_status: skipped_low_global_corr` 和 `application_policy: global_only` 的轮次：该轮次只应用全局位移，Gate 0 将其列入 `accepted_global_only_rounds`，并保持 `expected = delivered ∪ accepted_global_only ∪ missing` 的两两不相交账目。
+Transform manifest 的每个轮次都必须包含 shape 为 `(3,)` 且所有分量有限的 `global_shift_3d`。只有采用局部稠密配准时才写 `flow_3d` sidecar；非参考轮通常必须提供该 sidecar。两种显式 global-only 状态是全局相关性低而未运行 local 的 `skipped_low_global_corr`，以及 local 候选相关性变差而拒绝 local 的 `rejected_worse_local_corr`；都搭配 `application_policy: global_only`，只应用全局位移。Gate 0 将它们列入 `accepted_global_only_rounds`，并保持 `expected = delivered ∪ accepted_global_only ∪ missing` 的两两不相交账目。不会写入被拒绝的 flow sidecar。
 
 Transform manifest 使用 `numpy.load(..., allow_pickle=True)` 读取 Python-object `.npy`，所以输出/manifest 目录必须作为可信目录边界管理。只加载由本管道生成且由可信用户和进程控制的工件；不得加载来自不可信来源的 manifest。本次修复不改变现有序列化格式。
 
@@ -154,7 +152,7 @@ Transform manifest 使用 `numpy.load(..., allow_pickle=True)` 读取 Python-obj
   不同时先把该轮次 clean 图像变换到配准参考网格，再送入 native 或 MATLAB 寻点器；
   最终 CSV 中的 `z, y, x` 始终处于配准参考坐标系。插值会改变峰值，整数图像重采样后
   裁剪、取整回原 dtype，以保留相对阈值的强度尺度。局部范围只在覆盖区域内检测。
-- `method: max_intensity`：按最大强度聚合候选点。
+- `method: per_channel_concat`：各 seq channel 独立找点，直接拼接候选表；不做跨通道最大强度/RMS 聚合，也不去重。同一物理位置可能出现多个 channel 的候选行。
 - `peak_local_max.threshold_rel: 0.1`：当前参考阈值，与 MATLAB/STATE max3d 的 `intensity_threshold=0.1` 对齐。
 - Native `peak_local_max.min_distance: 2`：平台质心之间的三维欧氏最小间距，单位为像素（正整数，不按物理体素尺寸缩放）。按平台最大强度降序保留，同强度按 z/y/x 升序；仅被保留的点抑制距离严格小于该值的候选，等于该值可共存。
 - Native `exclude_border: true`：先剔除触及 Y/X 首尾各 `min_distance` 像素的整个平台，不排除 Z 首尾层；然后进行三维距离抑制。`false` 允许 Y/X 边界平台。平台坐标仍取几何中心，强度阈值仍使用严格大于比较。
@@ -170,12 +168,16 @@ Transform manifest 使用 `numpy.load(..., allow_pickle=True)` 读取 Python-obj
 - `handle_out_of_bounds: pad_zero`：边界外按 0 padding。
 - `transform_application_mode: image_warp`：使用图像 warp 后的体数据进行 extraction；这是当前参考路径。
 
-### `pipeline.output` 与 `pipeline.qc`
+### `pipeline.decoding`
+
+- `quality_threshold: 0.5`：无量纲平均逐轮 `−log(归一化后最大通道值)` 质量分数的严格上界，只对有效且无平局的 spot 计算；值越小过滤越严格。默认 0.5 与原固定阈值相同。
+- `gating_mode: pattern_first`：默认先进行 pattern gate，再判 codebook membership；`legacy_membership_first` 是另一种显式调用顺序。两者原已进入算法调用，默认不变。
+- 不公开未进入主流程的规则、soft penalty、round/channel bias 和 weighted rescue 参数。
+
+### `pipeline.output`
 
 - `output.directory`：输出根目录。
-- `output.save_qc_images`：是否保存 QC 图像。
-- `qc.enable`：是否启用 QC 输出。
-- `qc.alignment_check` / `qc.correlation_plot`：配准和相关性 QC 图的参数。
+- `output.save_qc_images`：是否保存 QC 图像；阶段统计和 provenance 不受该图像开关影响。不提供单独的 `pipeline.qc` 配置。
 
 ## MATLAB provider 状态
 

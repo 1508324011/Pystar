@@ -1637,7 +1637,9 @@ def _attach_local_flow_metadata(
         local_flow_metadata["reject_if_correlation_worse_configured"] = bool(
             reject_if_worse
         )
-        local_flow_metadata["correlation_gate_effective"] = "diagnostic_only"
+        local_flow_metadata["correlation_gate_effective"] = (
+            "reject_worse_local_corr" if reject_if_worse else "diagnostic_only"
+        )
 
     metadata["local_flow"] = local_flow_metadata
     return metadata
@@ -2635,8 +2637,7 @@ class RegistrationEngine:
         status = "accepted"
         if rec_corr < context.corr_after_global:
             print(
-                "  [Diagnostic] Correlation decreased, but keeping local 3D flow; "
-                "final_corr remains diagnostic-only "
+                "  [Diagnostic] Candidate local 3D correlation decreased "
                 f"({rec_corr:.4f} < {context.corr_after_global:.4f})"
             )
             status = "accepted_correlation_decrease"
@@ -2714,8 +2715,7 @@ class RegistrationEngine:
         status = "accepted"
         if rec_corr < context.corr_after_global:
             print(
-                "     [Diagnostic] Correlation decreased, but keeping local flow; "
-                "final_corr remains diagnostic-only "
+                "     [Diagnostic] Candidate local correlation decreased "
                 f"({rec_corr:.4f} < {context.corr_after_global:.4f})"
             )
             status = "accepted_correlation_decrease"
@@ -2791,8 +2791,7 @@ class RegistrationEngine:
         status = "accepted"
         if rec_corr < context.corr_after_global:
             print(
-                "     [Diagnostic] Correlation decreased, but keeping local flow; "
-                "final_corr remains diagnostic-only "
+                "     [Diagnostic] Candidate local correlation decreased "
                 f"({rec_corr:.4f} < {context.corr_after_global:.4f})"
             )
             status = "accepted_correlation_decrease"
@@ -3004,8 +3003,7 @@ class RegistrationEngine:
 
         if rec_corr < context.corr_after_global:
             print(
-                "  [Diagnostic] MATLAB local correlation decreased, but keeping local 3D flow; "
-                "final_corr remains diagnostic-only "
+                "  [Diagnostic] Candidate MATLAB local correlation decreased "
                 f"({rec_corr:.4f} < {context.corr_after_global:.4f})"
             )
             status = "accepted_correlation_decrease"
@@ -3154,6 +3152,7 @@ class RegistrationEngine:
         flow_2d = None
         flow_3d = None
         apply_global_only = False
+        global_only_status = "skipped_low_global_corr"
         final_corr = float(corr_after_global)
         final_img_qc = mov_mip_shifted
 
@@ -3234,6 +3233,28 @@ class RegistrationEngine:
                 final_corr = float(local_result.final_corr)
                 final_img_qc = local_result.final_img_qc
                 backend_metadata = local_result.backend_metadata
+                if context.reject_if_worse and final_corr < corr_after_global:
+                    global_only_status = "rejected_worse_local_corr"
+                    apply_global_only = True
+                    flow_2d = None
+                    flow_3d = None
+                    candidate_corr = final_corr
+                    final_corr = float(corr_after_global)
+                    final_img_qc = mov_mip_shifted
+                    backend_metadata = dict(backend_metadata or {})
+                    local_flow_metadata = dict(backend_metadata.get("local_flow") or {})
+                    local_flow_metadata.update(
+                        status=global_only_status,
+                        diagnostic_corr_after_global=float(corr_after_global),
+                        diagnostic_corr_after_local=float(candidate_corr),
+                        diagnostic_corr_delta=float(candidate_corr - corr_after_global),
+                        reject_if_correlation_worse_configured=True,
+                        correlation_gate_effective="reject_worse_local_corr",
+                    )
+                    backend_metadata["local_flow"] = local_flow_metadata
+                    print(
+                        "  [Registration] Rejected worse local flow; applying global shift only"
+                    )
                 if self._registration_diagnostics is not None and round_id >= 0:
                     if (
                         local_memory_before is not None
@@ -3338,7 +3359,7 @@ class RegistrationEngine:
         )
         if apply_global_only:
             round_transform.update(
-                registration_status="skipped_low_global_corr",
+                registration_status=global_only_status,
                 application_policy="global_only",
             )
 

@@ -579,9 +579,11 @@ class Decoder:
 
         print(" -> Filtering by quality score...")
 
-        # Matlab的阈值是0.5，只对有效的spot计算
-        # 注意：有Inf的spot已经在is_valid中被标记为False了
-        quality_pass = compatible_quality_filter(base_scores[is_valid], threshold=0.5)
+        # 只对有效的 spot 计算；Inf spot 已由 is_valid 排除。
+        quality_pass = compatible_quality_filter(
+            base_scores[is_valid],
+            threshold=self.cfg.pipeline.decoding.quality_threshold,
+        )
 
         # 创建一个全局的质量过滤mask
         quality_pass_global = np.zeros(n_spots, dtype=bool)

@@ -96,6 +96,7 @@ def _build_minimal_config(
     extraction_provider: str = "native",
     transform_application_mode: str = "image_warp",
     local_method: str = "demons_3d",
+    reject_if_worse: bool = True,
 ) -> ExperimentConfig:
     field_semantics = SimpleNamespace(
         representation="residual",
@@ -115,6 +116,7 @@ def _build_minimal_config(
         enable_local=True,
         global_stage=SimpleNamespace(method="phase_corr_3d"),
         local_method=local_method,
+        guards=SimpleNamespace(reject_if_correlation_worse=reject_if_worse),
     )
     preprocessing = SimpleNamespace(
         sequence=[
@@ -441,15 +443,35 @@ def test_release_contract_invalid_matlab_image_warp_artifacts_remain_non_valid(
         _assert_image_warp_contract_accepted_by_signal_miner(contract)
 
 
-def test_release_contract_accepts_explicit_low_correlation_global_only_round(
+@pytest.mark.parametrize("reject_if_worse", [True, False])
+def test_release_contract_describes_correlation_selection_not_release_gate(
+    tmp_path: Path, reject_if_worse: bool
+) -> None:
+    cfg = _build_minimal_config(output_dir=tmp_path, reject_if_worse=reject_if_worse)
+    contract = build_release_contract(
+        cfg, _build_transform_bundle(np.zeros((3, 2, 4, 4), dtype=np.float32))
+    )
+    intent = contract["requested_intent"]
+    assert intent["local_acceptance_mode"] == (
+        "reject_worse_local_corr" if reject_if_worse else "correlation_diagnostic_only"
+    )
+    assert intent["final_corr_diagnostic_only"] is (not reject_if_worse)
+    assert intent["final_corr_release_gate"] is False
+
+
+@pytest.mark.parametrize(
+    "status", ["skipped_low_global_corr", "rejected_worse_local_corr"]
+)
+def test_release_contract_accepts_explicit_global_only_round(
     tmp_path: Path,
+    status: str,
 ) -> None:
     transforms = _build_transform_bundle(np.zeros((3, 2, 4, 4), dtype=np.float32))
     round_two = _round_entry(transforms, 2)
     round_two.update(
         {
             "flow_3d": None,
-            "registration_status": "skipped_low_global_corr",
+            "registration_status": status,
             "application_policy": "global_only",
         }
     )

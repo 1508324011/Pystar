@@ -290,9 +290,6 @@ pipeline:
   # Stage 0: Preprocessing (MATLAB-backed)
   # ------------------------------------------
   preprocessing:
-    # 是否执行预处理流水线。
-    enable: true
-
     # 有序预处理流水线。
     # clip_percentile_normalize 不属于 MATLAB provider；如使用它，必须作为第一步并
     # 指定 provider: native。raw TIFF 只允许 uint8/uint16，scope=sample 不会回退到 position。
@@ -387,11 +384,8 @@ pipeline:
     # 配准安全门。
     guards:
       skip_if_global_corr_below: 0.2
+      # local 相关性严格变差时丢弃局部位移场，只使用全局平移。
       reject_if_correlation_worse: true
-
-    # 输出控制。
-    save_displacement_fields: true
-    save_registered_images: false
 
     # registration 位移场语义声明，与顶层 pipeline.field_semantics 保持一致。
     field_semantics:
@@ -407,7 +401,8 @@ pipeline:
     algorithm: "peak_local_max"
     provider: "matlab"
     reference_round: 1
-    method: "max_intensity"
+    # 每个 seq channel 独立找点，直接拼接候选，不跨通道聚合或去重。
+    method: "per_channel_concat"
 
     # Spotiflow 参数。保留结构，不是当前 Experiment 1 实际路径。
     spotiflow:
@@ -453,12 +448,5 @@ pipeline:
     # 发布示例路径不是 benchmark Exp1 的输出路径；实际运行前请改成你的输出目录。
     directory: "/gpfs/share/home/2201112433/labShare/2501111695/data/202512_mouse_testis_r1_leica/02_pystar_matlab_provider_output"
 
-    # Experiment 1 关闭 QC image 输出，避免大体积中间结果膨胀。
+    # Experiment 1 关闭 QC image 输出，阶段统计和 provenance 仍写入。
     save_qc_images: false
-
-  # ------------------------------------------
-  # Stage 5: QC
-  # ------------------------------------------
-  qc:
-    # Experiment 1 关闭 QC 总开关；正式 benchmark 只保留必要指标和产物。
-    enable: false

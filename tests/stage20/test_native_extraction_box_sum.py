@@ -693,7 +693,12 @@ def test_image_warp_sampling_plan_matches_global_shift_oracle() -> None:
     np.testing.assert_array_equal(got, expected)
 
 
-def test_image_warp_sampling_plan_applies_explicit_global_only_transform() -> None:
+@pytest.mark.parametrize(
+    "status", ["skipped_low_global_corr", "rejected_worse_local_corr"]
+)
+def test_image_warp_sampling_plan_applies_explicit_global_only_transform(
+    status: str,
+) -> None:
     img_vol = np.arange(4 * 6 * 7, dtype=np.float32).reshape(4, 6, 7)
     ref_coords = np.asarray([[1.0, 2.0, 3.0], [2.0, 4.0, 5.0]], dtype=np.float32)
     transform_data = _transform_data(
@@ -702,7 +707,7 @@ def test_image_warp_sampling_plan_applies_explicit_global_only_transform() -> No
     )
     transform_data.update(
         {
-            "registration_status": "skipped_low_global_corr",
+            "registration_status": status,
             "application_policy": "global_only",
             "_scope": {
                 "coverage_mode": "full_fov",

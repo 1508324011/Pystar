@@ -291,10 +291,6 @@ pipeline:
   # Stage 0: Preprocessing (预处理)
   # ------------------------------------------
   preprocessing:
-    # 是否执行预处理流水线。
-    # false 会跳过 clean image 生成；通常只用于已经有缓存 clean_data 的特殊调试。
-    enable: true
-
     # native_volume_workers 控制 native provider 在单个 FOV 内处理 eligible volume 的并行 worker 上限。
     # 当前默认设为 4：这是 Stage33 FOV1 真实数据验证通过的 opt-in 策略，clean TIFF 输出与串行基线逐像素一致，且显著缩短 preprocessing wall time。
     # 该参数只改变调度并行度，不改变 histogram_match 参考语义、clean TIFF 文件名或 production provenance schema。
@@ -455,12 +451,9 @@ pipeline:
       # 全局配准相关性过低时跳过/拒绝后续不可靠 transform。
       skip_if_global_corr_below: 0.2
 
-      # true = 如果 local refinement 后相关性变差，则拒绝该 local field，避免“越修越坏”。
+      # true = 如果 local refinement 后相关性变差，则拒绝该 local field。
+      # 只用全局平移；与低 global 相关性跳过 local 是不同原因。
       reject_if_correlation_worse: true
-
-    # 输出控制。
-    save_displacement_fields: true  # 保存 .npy 位移场，供 extraction、复盘和调试使用；会增加磁盘占用
-    save_registered_images: false   # 保存配准后图像；对大数据集非常占空间，通常只在调试时开启
 
   # ------------------------------------------
   # Stage 2: Spot Finding (找点)
@@ -482,10 +475,8 @@ pipeline:
     # 当前参考为 round 1；更换会改变候选点集合和后续所有 extraction。
     reference_round: 1
 
-    # 多通道候选点强度聚合方式。
-    #   max_intensity = 取通道/局部最大响应，当前推荐。
-    #   rms           = 均方根聚合，可能更重视多通道共同信号。
-    method: "max_intensity"
+    # 按 seq channel 独立寻点，再直接拼接候选表；跨通道不聚合、不去重。
+    method: "per_channel_concat"
 
     # Spotiflow 参数。仅当 algorithm="spotiflow" 时使用。
     spotiflow:
@@ -560,25 +551,6 @@ pipeline:
     # 每个 FOV 会写入 Position{fov}/output_pystar/，其中包含 transforms、spots、extraction、decoded、qc_reports、clean_data。
     directory: "/gpfs/share/home/2201112433/labShare/2501111695/data/202512_mouse_testis_r1_leica/02_pystar_output"
 
-    # 是否保存 QC 图像。
-    # 实际 QC 图输出还同时受 pipeline.qc.enable 控制；大数据集开启会增加运行时间和磁盘占用。
+    # 是否保存 QC 图像；阶段统计和 provenance 仍写入。
+    # 大数据集开启会增加运行时间和磁盘占用。
     save_qc_images: true
-
-  # ------------------------------------------
-  # Stage 5: QC
-  # ------------------------------------------
-  qc:
-    # QC 总开关。
-    # true = 生成可用的 QC 报告/图；false = 跳过大部分 QC 输出以节省时间。
-    enable: true
-
-    # Registration QC：随机抽取 ROI 叠加检查配准效果。
-    alignment_check:
-      roi_size: 512       # ROI 边长，单位 pixel；越大越能看全局，越小越利于局部细节
-      num_samples: 3      # 每个 FOV 抽样 ROI 数；越多越稳但输出更多图
-      blend_colors: ["green", "magenta"] # 配准前后/参考移动图叠加颜色
-
-    # 表达量/相关性 QC 图输出参数。
-    correlation_plot:
-      dpi: 150            # 输出图片分辨率；论文图可提高，常规 QC 保持 150 足够
-      show_threshold: true # 是否在图中显示参考阈值线/辅助线

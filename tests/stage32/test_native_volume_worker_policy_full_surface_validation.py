@@ -79,7 +79,6 @@ def _base_config_payload(tmp_path: Path) -> dict[str, Any]:
                 "directory": str(tmp_path / "production_out"),
                 "save_qc_images": True,
             },
-            "qc": {"enable": True},
         },
     }
 

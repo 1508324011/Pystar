@@ -81,7 +81,8 @@ MATLAB_STAGE_REQUIRED_PROMOTION_BLOCKERS = (
     "production_verification_pending",
 )
 
-LOCAL_ACCEPTANCE_MODE = "correlation_diagnostic_only"
+LOCAL_ACCEPTANCE_MODE = "reject_worse_local_corr"
+DIAGNOSTIC_LOCAL_ACCEPTANCE_MODE = "correlation_diagnostic_only"
 FINAL_CORR_METRIC = "selected_transform_mip_corr"
 
 MATLAB_STAGE_CONFIG_SURFACES: dict[str, list[str]] = {
@@ -1020,6 +1021,7 @@ def build_release_contract(
     )
     gate0_required = requested_mode == "image_warp"
     gate0_passed = gate0_required and status == "valid"
+    reject_worse_local = config.pipeline.registration.guards.reject_if_correlation_worse
 
     return {
         **scope_contract,
@@ -1035,9 +1037,13 @@ def build_release_contract(
             "backend_mode_status": registration_profile.get(
                 "backend_mode_status", "unknown"
             ),
-            "local_acceptance_mode": LOCAL_ACCEPTANCE_MODE,
+            "local_acceptance_mode": (
+                LOCAL_ACCEPTANCE_MODE
+                if reject_worse_local
+                else DIAGNOSTIC_LOCAL_ACCEPTANCE_MODE
+            ),
             "final_corr_metric": FINAL_CORR_METRIC,
-            "final_corr_diagnostic_only": True,
+            "final_corr_diagnostic_only": not reject_worse_local,
             "final_corr_release_gate": False,
             "registration_profile": registration_profile,
             "execution_envelope": execution_envelope,
@@ -1213,9 +1219,12 @@ def validate_provenance_schema(provenance: dict[str, Any]) -> None:
         )
 
     local_acceptance_mode = requested_intent.get("local_acceptance_mode")
-    if local_acceptance_mode != LOCAL_ACCEPTANCE_MODE:
+    if local_acceptance_mode not in {
+        LOCAL_ACCEPTANCE_MODE,
+        DIAGNOSTIC_LOCAL_ACCEPTANCE_MODE,
+    }:
         raise ValueError(
-            f"Provenance requested intent must declare local_acceptance_mode={LOCAL_ACCEPTANCE_MODE!r}"
+            "Provenance requested intent must declare a supported local_acceptance_mode"
         )
 
     final_corr_metric = requested_intent.get("final_corr_metric")
@@ -1224,9 +1233,11 @@ def validate_provenance_schema(provenance: dict[str, Any]) -> None:
             f"Provenance requested intent must declare final_corr_metric={FINAL_CORR_METRIC!r}"
         )
 
-    if requested_intent.get("final_corr_diagnostic_only") is not True:
+    if requested_intent.get("final_corr_diagnostic_only") is not (
+        local_acceptance_mode == DIAGNOSTIC_LOCAL_ACCEPTANCE_MODE
+    ):
         raise ValueError(
-            "Provenance requested intent must declare final_corr_diagnostic_only=True"
+            "Provenance final_corr_diagnostic_only must match local_acceptance_mode"
         )
 
     if requested_intent.get("final_corr_release_gate") is not False:

@@ -371,12 +371,8 @@ class PreprocessingConfig(BaseModel):
     """
     对应 YAML 中的:
     preprocessing:
-      enable: true
-      save_path: "clean_data"
       sequence: [...]
     """
-
-    enable: bool = True
 
     # 这里是关键：我们强制要求 sequence 是一个 PreprocessingStep 的列表
     # Pydantic 会自动遍历列表，验证每一项都符合结构
@@ -440,7 +436,7 @@ class PreprocessingConfig(BaseModel):
             )
         return self
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class MatlabMorphologyConfig(BaseModel):
@@ -987,10 +983,6 @@ class RegistrationConfig(BaseModel):
     min_peak_intensity: float = 10.0
     min_correlation: float = 0.2
 
-    # 输出参数
-    save_displacement_fields: bool = True
-    save_registered_images: bool = False
-
     @property
     def method(self) -> str:
         return self.source.method
@@ -1149,8 +1141,7 @@ class SpotFindingConfig(BaseModel):
 
     # 通用参数
     reference_round: int = 1
-    method: str = "max_intensity"
-    smooth_sigma: float = 1.0
+    method: Literal["per_channel_concat"] = "per_channel_concat"
 
     # 嵌套的子配置对象
     # 就算 YAML 里没写具体的子项，它们也会以默认值存在
@@ -1211,36 +1202,13 @@ class ExtractionConfig(BaseModel):
         return self
 
 
-class DecodingRuleConfig(BaseModel):
-    """One optional post-calling rule in the decoding rule pipeline."""
-
-    name: str
-    stage: Literal["spot", "barcode"]
-    enabled: bool = True
-    hard: bool = True
-    weight: float = 1.0
-    params: dict[str, Any] = Field(default_factory=dict)
-
-
-class WeightedRescueConfig(BaseModel):
-    """Experimental weighted-nearest-codebook rescue parameters."""
-
-    enable: bool = False
-    target: Literal["background", "all"] = "background"
-    max_weighted_distance: float = 1.5
-    min_second_gap: float = 0.0
-    round_weights: list[float] | None = None
-
-
 class DecodingConfig(BaseModel):
     """Barcode decoding and gating configuration."""
 
     quality_threshold: float = 0.5
     gating_mode: Literal["pattern_first", "legacy_membership_first"] = "pattern_first"
-    max_soft_penalty: float | None = None
-    rules: list[DecodingRuleConfig] = Field(default_factory=list)
-    round_channel_bias: dict[int, list[float]] = Field(default_factory=dict)
-    weighted_rescue: WeightedRescueConfig = Field(default_factory=WeightedRescueConfig)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class OutputConfig(BaseModel):
@@ -1248,12 +1216,6 @@ class OutputConfig(BaseModel):
 
     directory: str
     save_qc_images: bool = True
-
-
-class QCConfig(BaseModel):
-    """Global QC-report switch."""
-
-    enable: bool = True
 
 
 class PipelineConfig(BaseModel):
@@ -1274,7 +1236,6 @@ class PipelineConfig(BaseModel):
     extraction: ExtractionConfig
     decoding: DecodingConfig = Field(default_factory=DecodingConfig)
     output: OutputConfig
-    qc: QCConfig
 
     @model_validator(mode="after")
     def align_field_semantics(self) -> "PipelineConfig":
@@ -1301,13 +1262,8 @@ class PipelineConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     def qc_images_enabled(self) -> bool:
-        """Backward-compatible effective switch for QC image generation.
-
-        `pipeline.qc.enable` remains the semantic master switch, while
-        `pipeline.output.save_qc_images` keeps acting as the legacy output-level
-        guard. QC image generation is enabled only when both are true.
-        """
-        return bool(self.qc.enable) and bool(self.output.save_qc_images)
+        """Whether to emit QC images; diagnostic artifacts remain enabled."""
+        return bool(self.output.save_qc_images)
 
     def preprocessing_providers_used(self) -> list[str]:
         used = {step.provider for step in self.preprocessing.sequence}

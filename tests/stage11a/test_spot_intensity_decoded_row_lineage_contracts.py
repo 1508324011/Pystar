@@ -156,6 +156,27 @@ def load_validated_spots(spots_path: Path) -> pd.DataFrame:
     )
 
 
+def test_decode_fov_uses_configured_quality_threshold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gene_list = tmp_path / "genes.csv"
+    gene_list.write_text("GeneA,AA\n", encoding="utf-8")
+    decoder = build_decoder(output_dir=tmp_path, gene_list=gene_list)
+    decoder.cfg.pipeline.decoding.quality_threshold = 0.25
+    write_spot_matrix_family(tmp_path, spots_df=make_spot_table())
+
+    class ThresholdObserved(Exception):
+        pass
+
+    def check_threshold(scores: Any, threshold: float = 0.5) -> Any:
+        assert threshold == 0.25
+        raise ThresholdObserved
+
+    monkeypatch.setattr("pystar.decoding.compatible_quality_filter", check_threshold)
+    with pytest.raises(ThresholdObserved):
+        decoder.decode_fov(FOV_ID)
+
+
 def test_decoder_matrix_loader_accepts_matching_shape_and_order(tmp_path: Path) -> None:
     decoder = bare_decoder()
     _paths, spots_path, matrix_path, spec, matrix, _spots = write_spot_matrix_family(

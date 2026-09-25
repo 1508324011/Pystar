@@ -101,15 +101,18 @@ def test_transform_entry_round_trip_preserves_legacy_shape_and_extra_metadata() 
     )
 
 
-def test_transform_entry_round_trip_preserves_explicit_global_only_disposition() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "status", ["skipped_low_global_corr", "rejected_worse_local_corr"]
+)
+def test_transform_entry_round_trip_preserves_explicit_global_only_disposition(
+    status: str,
+) -> None:
     payload = _round_payload(shift_value=7.0)
     payload.update(
         {
             "flow_2d": None,
             "flow_3d": None,
-            "registration_status": "skipped_low_global_corr",
+            "registration_status": status,
             "application_policy": "global_only",
         }
     )
@@ -117,9 +120,10 @@ def test_transform_entry_round_trip_preserves_explicit_global_only_disposition()
     entry = TransformEntry.from_legacy(7, payload, field_name="transform round 7")
     dumped = entry.to_legacy()
 
-    assert entry.registration_status == "skipped_low_global_corr"
+    assert is_explicit_global_only_transform(payload)
+    assert entry.registration_status == status
     assert entry.application_policy == "global_only"
-    assert dumped["registration_status"] == "skipped_low_global_corr"
+    assert dumped["registration_status"] == status
     assert dumped["application_policy"] == "global_only"
 
 

@@ -501,3 +501,77 @@ def test_stubbed_successful_round_preserves_transform_contract_keys() -> None:
     )
     np.testing.assert_array_equal(final_img_qc, np.full((4, 4), 9.0, dtype=np.float32))
     assert backend_metadata == {"backend": "synthetic-local"}
+
+
+@pytest.mark.parametrize(
+    ("reject_if_worse", "local_corr", "expect_global_only"),
+    [
+        (True, 0.40, True),
+        (True, 0.50, False),
+        (True, float("nan"), False),
+        (False, 0.40, False),
+    ],
+)
+def test_correlation_guard_selects_global_only_only_for_strict_decrease(
+    reject_if_worse: bool, local_corr: float, expect_global_only: bool
+) -> None:
+    engine = _make_engine()
+    engine.reg_cfg.guards.reject_if_correlation_worse = reject_if_worse
+
+    def fake_global(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[FloatArray, float, None]:
+        return np.zeros(3, dtype=np.float32), 0.6, None
+
+    def fake_post_global(
+        self: RegistrationEngine, **kwargs: Any
+    ) -> tuple[FloatArray, FloatArray, FloatArray, float]:
+        return (
+            np.ones((4, 4), dtype=np.float32),
+            np.zeros(2, dtype=np.float32),
+            np.full((4, 4), 2.0, dtype=np.float32),
+            0.50,
+        )
+
+    def fake_local(self: RegistrationEngine, context: Any) -> Any:
+        return SimpleNamespace(
+            flow_2d=None,
+            flow_3d=np.ones((3, 2, 4, 4), dtype=np.float32),
+            final_corr=local_corr,
+            final_img_qc=np.full((4, 4), 3.0, dtype=np.float32),
+            backend_metadata={"local_flow": {"status": "accepted"}},
+        )
+
+    engine._run_global_registration = MethodType(fake_global, engine)  # type: ignore[method-assign]
+    engine._compute_post_global_registration_state = MethodType(
+        fake_post_global, engine
+    )  # type: ignore[method-assign]
+    engine._dispatch_local_registration = MethodType(fake_local, engine)  # type: ignore[method-assign]
+    transform, qc_image, metadata = engine._register_round_orchestrated(
+        fov_id=1,
+        round_id=2,
+        ref_round=1,
+        ref_scope_3d=_small_volume(),
+        ref_mip_clean=_small_mip(),
+        mov_scope_3d=_small_volume(),
+        scope_descriptor=_scope_descriptor(),
+    )
+
+    if expect_global_only:
+        assert transform["flow_3d"] is None
+        assert transform["final_corr"] == pytest.approx(0.50)
+        assert transform["registration_status"] == "rejected_worse_local_corr"
+        assert transform["application_policy"] == "global_only"
+        np.testing.assert_array_equal(qc_image, np.full((4, 4), 2.0, dtype=np.float32))
+        assert metadata is not None
+        assert metadata["local_flow"]["status"] == "rejected_worse_local_corr"
+        assert metadata["local_flow"]["diagnostic_corr_after_local"] == pytest.approx(
+            0.40
+        )
+    else:
+        assert isinstance(transform["flow_3d"], np.ndarray)
+        assert "registration_status" not in transform
+        assert transform["final_corr"] == local_corr or (
+            np.isnan(local_corr) and np.isnan(transform["final_corr"])
+        )
+        np.testing.assert_array_equal(qc_image, np.full((4, 4), 3.0, dtype=np.float32))

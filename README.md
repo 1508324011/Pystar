@@ -17,7 +17,7 @@ PyStar 是一个面向空间转录组图像处理的 Python 管道，覆盖从�
 - Python-native 示例仍是默认入口；MATLAB-backed 路线需要用户显式配置 `provider: matlab` 并准备可用的 MATLAB Engine 与仓库内 runtime 资源。
 - `coordinate_mapping` 仍是 legacy diagnostic 路线，不随 MATLAB provider 的 `image_warp` 合同提升而变成 release-valid。
 - MATLAB provider 不做静默 fallback：MATLAB runtime、entrypoint、sidecar 或输出 schema 不满足合同时会直接失败，而不是自动回退到 native provider。
-- Transform manifest 的每个轮次都必须持久化有限的三分量 `global_shift_3d`。只有局部稠密配准实际产生位移场时才写 `flow_3d` sidecar；非参考轮通常必须提供该 sidecar，唯一受限豁免是显式标记为 `registration_status: skipped_low_global_corr` 且 `application_policy: global_only` 的轮次。该轮次只回放全局位移，并在 Gate 0 的 `accepted_global_only_rounds` 中单独记账。
+- Transform manifest 的每个轮次都必须持久化有限的三分量 `global_shift_3d`。只有采用局部稠密配准时才写 `flow_3d` sidecar；非参考轮通常必须提供该 sidecar。显式 `registration_status: skipped_low_global_corr`（未运行 local）或 `registration_status: rejected_worse_local_corr`（local 相关性变差而丢弃）的轮次，搭配 `application_policy: global_only` 时只回放全局位移、不加载被拒绝的局部 flow，并在 Gate 0 的 `accepted_global_only_rounds` 中单独记账。
 - Transform manifest 是通过 `numpy.load(..., allow_pickle=True)` 加载的 Python-object `.npy`。因此输出/manifest 目录属于可信目录边界：只加载由本管道生成且由可信用户和进程控制的工件，不要加载来自不可信来源的 manifest。当前序列化格式在本次修复中保持不变。
 
 > MATLAB 相关代码和 `matlab_runtime/` 资源保留在仓库中，目的是让开发、验证和兼容性工作保持可见。它们可以被 PyStar provider seam 调用；release-valid 与否由持久化 artifact 合同决定，而不是由 provider 名称本身决定。

@@ -32,6 +32,11 @@ SCOPE_STATUSES = {"valid", "degraded", "invalid"}
 RELEASE_GATE_STATUSES = {"valid", "degraded", "invalid", "debug_only"}
 
 SKIPPED_LOW_GLOBAL_CORR_STATUS = "skipped_low_global_corr"
+REJECTED_WORSE_LOCAL_CORR_STATUS = "rejected_worse_local_corr"
+GLOBAL_ONLY_STATUSES = (
+    SKIPPED_LOW_GLOBAL_CORR_STATUS,
+    REJECTED_WORSE_LOCAL_CORR_STATUS,
+)
 GLOBAL_ONLY_APPLICATION_POLICY = "global_only"
 
 _SCHEMA_KEYS = ("schema_version", "_schema_version")
@@ -48,7 +53,7 @@ def is_explicit_global_only_transform(transform_data: Mapping[str, object]) -> b
     except ValueError:
         return False
     return (
-        transform_data.get("registration_status") == SKIPPED_LOW_GLOBAL_CORR_STATUS
+        transform_data.get("registration_status") in GLOBAL_ONLY_STATUSES
         and transform_data.get("application_policy") == GLOBAL_ONLY_APPLICATION_POLICY
         and transform_data.get("is_reference_round") is False
         and transform_data.get("flow_2d") is None
@@ -529,7 +534,7 @@ class TransformEntry:
             registration_status is _MISSING and application_policy is _MISSING
         )
         disposition_is_global_only = (
-            registration_status == SKIPPED_LOW_GLOBAL_CORR_STATUS
+            registration_status in GLOBAL_ONLY_STATUSES
             and application_policy == GLOBAL_ONLY_APPLICATION_POLICY
             and payload.get("is_reference_round") is False
             and flow_2d is None
@@ -538,7 +543,7 @@ class TransformEntry:
         if not disposition_absent and not disposition_is_global_only:
             raise ValueError(
                 f"{name}.registration_status and {name}.application_policy must be absent or identify "
-                "a non-reference skipped_low_global_corr/global_only transform with no local flow"
+                "a non-reference global_only transform rejected/skipped without local flow"
             )
 
         scope_payload = payload.get("_scope")

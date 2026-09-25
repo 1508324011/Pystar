@@ -79,7 +79,9 @@ def build_minimal_decoder(*, output_dir: Path, gene_list: Path) -> Decoder:
                 ),
                 pipeline=SimpleNamespace(
                     output=SimpleNamespace(directory=str(output_dir)),
-                    decoding=SimpleNamespace(gating_mode="pattern_first"),
+                    decoding=SimpleNamespace(
+                        gating_mode="pattern_first", quality_threshold=0.5
+                    ),
                 ),
             ),
         ),
