@@ -1,5 +1,21 @@
 # PyStar
 
+## v0.2.0 正式版
+
+v0.2.0 固定 XT16MB 与 XT18ME 当前共用的 PyStar 引擎源码。两个数据集共用
+预处理、配准、寻点、信号提取与解码五阶段；数据路径、normalization scope、
+码本和外围适配分别配置，不在引擎中内置站点专用绝对路径。
+
+包元数据要求 Python >=3.10；现用 `pystar` pixi 环境固定 Python 3.11，未验证 Python 3.10 运行。
+
+固定版本安装：
+
+```bash
+pip install "pystar @ git+https://github.com/1508324011/Pystar.git@v0.2.0"
+```
+
+本次固定现用源码，未重跑功能测试或生产数据。
+
 PyStar 是一个面向空间转录组图像处理的 Python 管道，覆盖从原始显微镜图像到解码结果的主要处理链路。当前默认入口仍以 **Python-native PyStar 流程** 为主线；仓库中同时保留 MATLAB 兼容/提供者相关实现。MATLAB provider 可以通过 PyStar 调用，并可在 runtime manifest、transform artifact、sidecar、scope metadata 与 schema 合同全部验证通过时参与 release-valid `image_warp` 工作流。
 
 ## 当前支持状态

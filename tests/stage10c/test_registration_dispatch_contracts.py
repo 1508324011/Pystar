@@ -14,7 +14,6 @@ from pystar.registration import (
     register_local_demons_3d,
 )
 
-
 FloatArray = NDArray[np.float32]
 
 

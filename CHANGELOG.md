@@ -2,6 +2,19 @@
 
 This file tracks notable updates to `PyStar`.
 
+## v0.2.0
+
+- 从 XT16MB 与 XT18ME 现用统一源码固定正式版：基底为
+  `bf11ca9f4524efed5ab38f6269883c2cb2e2e661`，原样纳入冻结源码保存的八个
+  tracked 文件差异。这些差异属于排版、导入清理、类型注解与测试等价写法整理，
+  不作为生产关键补丁，也不引入算法或科学参数变更。
+- 两个数据集共用五阶段引擎；数据路径、normalization scope、码本及外围适配
+  各自配置，不绑定站点专用绝对路径。
+- 包版本更新为 `0.2.0`，补充固定 tag 安装命令及敏感文件忽略规则。
+- 更正包元数据最低 Python 版本为 `3.10`，移除 Python 3.9 classifier；
+  现用 `pystar` pixi 环境固定 Python 3.11，未验证 Python 3.10 运行。
+- 本次固定现用源码，未重跑功能测试或生产数据。
+
 ## 2026-05-13
 
 ### MATLAB provider release-contract policy

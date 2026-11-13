@@ -11,29 +11,27 @@ import numpy.typing as npt
 import pandas as pd
 import pytest
 
+import pystar.extraction_utils as extraction_utils_module
+import pystar.mining as mining_module
 from pystar.extraction_utils import (
     RoundExtractionTransformPlan,
     _build_coordinate_mapping_sampling_plan,
     _build_image_warp_sampling_plan,
     build_round_extraction_transform_plan,
-    get_transform_scope,
     extract_box_sum_integer,
     extract_signal_volume,
+    get_transform_scope,
     map_spot_coordinates,
     warp_volume_to_reference,
 )
 from pystar.infrastructure import ExperimentConfig
 from pystar.io import get_fov_output_structure
-from pystar.mining import SignalMiner
-from pystar.mining import _resolve_extraction_route
+from pystar.mining import SignalMiner, _resolve_extraction_route
 from pystar.runtime_artifacts import (
     FieldSemantics,
     Flow3DSidecarDescriptor,
     ScopeMetadata,
 )
-import pystar.extraction_utils as extraction_utils_module
-import pystar.mining as mining_module
-
 
 FloatArray = npt.NDArray[np.float32]
 ImageArray = npt.NDArray[np.generic]
@@ -387,11 +385,7 @@ def test_signal_miner_round_transform_plan_uses_materialization_authority(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     miner = _signal_miner(provider="native")
-    setattr(
-        cast(Any, miner.cfg.pipeline),
-        "output",
-        SimpleNamespace(directory=str(tmp_path)),
-    )
+    cast(Any, miner.cfg.pipeline).output = SimpleNamespace(directory=str(tmp_path))
     calls: list[dict[str, object]] = []
 
     def fake_materialize(

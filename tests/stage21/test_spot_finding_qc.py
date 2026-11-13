@@ -23,14 +23,19 @@ def test_qc_middle_plane_matches_spots_and_preserves_csv(
     volume = np.zeros((depth, 32, 32), dtype=np.uint8)
     volume[mid, 16, 16] = 200
     spots = pd.DataFrame(
-        {"z": [mid, mid - 1, mid + 1, mid - 1.1, mid + 1.1, 0],
-         "y": [16] * 6, "x": [16, 12, 20, 8, 24, 4],
-         "intensity": [200.0] * 6}
+        {
+            "z": [mid, mid - 1, mid + 1, mid - 1.1, mid + 1.1, 0],
+            "y": [16] * 6,
+            "x": [16, 12, 20, 8, 24, 4],
+            "intensity": [200.0] * 6,
+        }
     )
     if depth == 1:
         spots = spots.iloc[[0]].copy()
     spot_cfg = SimpleNamespace(
-        provider="native", algorithm="peak_local_max", reference_round=1,
+        provider="native",
+        algorithm="peak_local_max",
+        reference_round=1,
         peak_local_max=SimpleNamespace(threshold_rel=0.1),
     )
     finder = SpotFinder.__new__(SpotFinder)
@@ -40,13 +45,19 @@ def test_qc_middle_plane_matches_spots_and_preserves_csv(
         pipeline=SimpleNamespace(
             output=SimpleNamespace(directory=tmp_path),
             registration=SimpleNamespace(reference_round=1),
-            spot_finding=spot_cfg, qc_images_enabled=lambda: True,
+            spot_finding=spot_cfg,
+            qc_images_enabled=lambda: True,
         ),
     )
     monkeypatch.setattr(
-        finder, "loader", SimpleNamespace(load_clean_image=lambda *args: volume), raising=False
+        finder,
+        "loader",
+        SimpleNamespace(load_clean_image=lambda *args: volume),
+        raising=False,
     )
-    monkeypatch.setattr(finder, "_run_spot_finding_route", lambda *a, **kw: (spots.copy(), None))
+    monkeypatch.setattr(
+        finder, "_run_spot_finding_route", lambda *a, **kw: (spots.copy(), None)
+    )
     figures = []
     original_savefig = plt.savefig
 
@@ -61,7 +72,8 @@ def test_qc_middle_plane_matches_spots_and_preserves_csv(
     assert png.stat().st_size > 0
     assert plt.imread(png).ndim == 3
     saved = pd.read_csv(
-        paths["spots"] / "spots_fov_7.csv", dtype={"z": np.float32, "y": np.float32, "x": np.float32}
+        paths["spots"] / "spots_fov_7.csv",
+        dtype={"z": np.float32, "y": np.float32, "x": np.float32},
     )
     np.testing.assert_array_equal(saved[["z", "y", "x"]], result[["z", "y", "x"]])
     np.testing.assert_array_equal(result["z"], spots["z"].astype(np.float32))

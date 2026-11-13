@@ -157,8 +157,11 @@ def _threshold_reference_value(vol_3d: NDArray[np.generic]) -> float:
 
 
 def _detect_max3d_regional_maxima(
-    vol_3d: NDArray[np.generic], threshold_rel: float, *,
-    min_distance: int, exclude_border: bool,
+    vol_3d: NDArray[np.generic],
+    threshold_rel: float,
+    *,
+    min_distance: int,
+    exclude_border: bool,
 ) -> pd.DataFrame:
     """Detect native Max3D spots as 26-connected regional maxima.
 
@@ -170,7 +173,11 @@ def _detect_max3d_regional_maxima(
     Only distances strictly below min_distance are suppressed. MATLAB does
     not apply these spatial filters.
     """
-    if isinstance(min_distance, bool) or not isinstance(min_distance, (int, np.integer)) or min_distance < 1:
+    if (
+        isinstance(min_distance, bool)
+        or not isinstance(min_distance, (int, np.integer))
+        or min_distance < 1
+    ):
         raise ValueError("min_distance must be a positive integer")
     abs_thresh = threshold_rel * _threshold_reference_value(vol_3d)
     regional_max_mask = np.asarray(
@@ -189,14 +196,19 @@ def _detect_max3d_regional_maxima(
     indices = np.arange(1, n_spots + 1)
     if exclude_border:
         bounds = ndimage.find_objects(labeled)
-        indices = np.asarray([
-            label_id for label_id, box in enumerate(bounds, start=1)
-            if box is not None and all(
-                axis_slice.start >= min_distance
-                and axis_slice.stop <= size - min_distance
-                for axis_slice, size in zip(box[1:], vol_3d.shape[1:], strict=True)
-            )
-        ], dtype=np.int64)
+        indices = np.asarray(
+            [
+                label_id
+                for label_id, box in enumerate(bounds, start=1)
+                if box is not None
+                and all(
+                    axis_slice.start >= min_distance
+                    and axis_slice.stop <= size - min_distance
+                    for axis_slice, size in zip(box[1:], vol_3d.shape[1:], strict=True)
+                )
+            ],
+            dtype=np.int64,
+        )
         if indices.size == 0:
             return _empty_spots_dataframe()
     geometric_centroids = ndimage.center_of_mass(
@@ -214,7 +226,9 @@ def _detect_max3d_regional_maxima(
         if suppressed[idx]:
             continue
         kept.append(idx)
-        neighbors = np.asarray(tree.query_ball_point(coords[idx], min_distance), dtype=np.int64)
+        neighbors = np.asarray(
+            tree.query_ball_point(coords[idx], min_distance), dtype=np.int64
+        )
         distances = np.linalg.norm(coords[neighbors] - coords[idx], axis=1)
         suppressed[neighbors[distances < min_distance]] = True
     coords = coords[kept].astype(np.float32)
@@ -685,8 +699,10 @@ class SpotFinder:
         """Run the native Max3D regional-maxima baseline on one 3D volume."""
         params = self.spot_cfg.peak_local_max
         return _detect_max3d_regional_maxima(
-            vol_3d, params.threshold_rel,
-            min_distance=params.min_distance, exclude_border=params.exclude_border,
+            vol_3d,
+            params.threshold_rel,
+            min_distance=params.min_distance,
+            exclude_border=params.exclude_border,
         )
 
 

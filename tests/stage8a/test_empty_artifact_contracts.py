@@ -27,11 +27,12 @@ from pystar.io import get_fov_output_structure
 from pystar.mining import SignalMiner
 from pystar.serialization import write_backend_metadata
 
-
 FOV_ID = 7
 
 
-def build_minimal_signal_miner(*, output_dir: Path, qc_enabled: bool = True) -> SignalMiner:
+def build_minimal_signal_miner(
+    *, output_dir: Path, qc_enabled: bool = True
+) -> SignalMiner:
     miner = SignalMiner.__new__(SignalMiner)
     miner.cfg = cast(
         ExperimentConfig,
@@ -104,21 +105,28 @@ def test_empty_spot_table_round_trips_and_validates(tmp_path: Path) -> None:
     reloaded = pd.read_csv(path)
 
     assert list(SpotTableSchema().required_columns) == ["z", "y", "x", "intensity"]
-    assert all(column in reloaded.columns for column in SpotTableSchema().required_columns)
-    assert len(
-        validate_spot_table(
-            reloaded,
-            fov_id=FOV_ID,
-            path=path,
-            context="stage8a empty spot read",
+    assert all(
+        column in reloaded.columns for column in SpotTableSchema().required_columns
+    )
+    assert (
+        len(
+            validate_spot_table(
+                reloaded,
+                fov_id=FOV_ID,
+                path=path,
+                context="stage8a empty spot read",
+            )
         )
-    ) == 0
+        == 0
+    )
 
 
 def test_spot_table_rejects_missing_columns_and_fov_mismatch(tmp_path: Path) -> None:
     path = tmp_path / "spots_fov_7.csv"
 
-    with pytest.raises(ValueError, match="FOV 7.*missing required columns.*z.*Expected schema"):
+    with pytest.raises(
+        ValueError, match="FOV 7.*missing required columns.*z.*Expected schema"
+    ):
         validate_spot_table(
             pd.DataFrame({"y": [1], "x": [2], "intensity": [3]}),
             fov_id=FOV_ID,
@@ -126,7 +134,9 @@ def test_spot_table_rejects_missing_columns_and_fov_mismatch(tmp_path: Path) -> 
             context="stage8a malformed spot read",
         )
 
-    with pytest.raises(ValueError, match="FOV 7.*fov.*requested fov_id=7.*Expected schema"):
+    with pytest.raises(
+        ValueError, match="FOV 7.*fov.*requested fov_id=7.*Expected schema"
+    ):
         validate_spot_table(
             pd.DataFrame({"z": [0], "y": [1], "x": [2], "intensity": [3], "fov": [8]}),
             fov_id=FOV_ID,
@@ -138,7 +148,9 @@ def test_spot_table_rejects_missing_columns_and_fov_mismatch(tmp_path: Path) -> 
 def test_empty_intensity_matrix_and_sidecar_contract_round_trip(tmp_path: Path) -> None:
     matrix_path = tmp_path / "intensity_matrix_fov_7.npy"
     metadata_path = intensity_matrix_metadata_path(matrix_path)
-    spec = build_intensity_matrix_spec(fov_id=FOV_ID, n_spots=0, rounds=[1, 2, 3], channels=[0, 2])
+    spec = build_intensity_matrix_spec(
+        fov_id=FOV_ID, n_spots=0, rounds=[1, 2, 3], channels=[0, 2]
+    )
     matrix = np.zeros(spec.expected_shape, dtype=np.float32)
 
     validated_matrix = validate_intensity_matrix(
@@ -178,8 +190,12 @@ def test_empty_intensity_matrix_and_sidecar_contract_round_trip(tmp_path: Path) 
         (lambda: np.asarray([[[]]], dtype=object), "dtype object is not numeric"),
     ],
 )
-def test_invalid_empty_intensity_matrices_fail_loudly(tmp_path: Path, matrix_factory, match: str) -> None:
-    spec = build_intensity_matrix_spec(fov_id=FOV_ID, n_spots=0, rounds=[1, 2, 3], channels=[0, 2])
+def test_invalid_empty_intensity_matrices_fail_loudly(
+    tmp_path: Path, matrix_factory, match: str
+) -> None:
+    spec = build_intensity_matrix_spec(
+        fov_id=FOV_ID, n_spots=0, rounds=[1, 2, 3], channels=[0, 2]
+    )
 
     with pytest.raises(ValueError, match=f"FOV 7.*{match}.*Expected schema"):
         validate_intensity_matrix(
@@ -191,7 +207,9 @@ def test_invalid_empty_intensity_matrices_fail_loudly(tmp_path: Path, matrix_fac
 
 
 def test_invalid_intensity_metadata_fails_loudly(tmp_path: Path) -> None:
-    spec = build_intensity_matrix_spec(fov_id=FOV_ID, n_spots=0, rounds=[1, 2], channels=[0])
+    spec = build_intensity_matrix_spec(
+        fov_id=FOV_ID, n_spots=0, rounds=[1, 2], channels=[0]
+    )
     metadata_path = tmp_path / "intensity_matrix_fov_7_metadata.json"
 
     negative_payload = build_intensity_matrix_metadata_payload(spec)
@@ -207,7 +225,9 @@ def test_invalid_intensity_metadata_fails_loudly(tmp_path: Path) -> None:
     negative_spots_payload = build_intensity_matrix_metadata_payload(spec)
     negative_spots_payload["n_spots"] = -1
     negative_spots_payload["matrix_shape"] = [-1, 2, 1]
-    with pytest.raises(ValueError, match="FOV 7.*n_spots.*non-negative.*Expected schema"):
+    with pytest.raises(
+        ValueError, match="FOV 7.*n_spots.*non-negative.*Expected schema"
+    ):
         validate_intensity_matrix_metadata_payload(
             negative_spots_payload,
             fov_id=FOV_ID,
@@ -215,8 +235,13 @@ def test_invalid_intensity_metadata_fails_loudly(tmp_path: Path) -> None:
             context="stage8a invalid metadata read",
         )
 
-    sidecar_spec = build_intensity_matrix_spec(fov_id=FOV_ID, n_spots=1, rounds=[1, 2], channels=[0])
-    with pytest.raises(ValueError, match="FOV 7.*n_spots=1.*consumer expects n_spots=0.*Expected schema"):
+    sidecar_spec = build_intensity_matrix_spec(
+        fov_id=FOV_ID, n_spots=1, rounds=[1, 2], channels=[0]
+    )
+    with pytest.raises(
+        ValueError,
+        match="FOV 7.*n_spots=1.*consumer expects n_spots=0.*Expected schema",
+    ):
         validate_intensity_matrix_consumer_contract(
             sidecar_spec,
             spec,
@@ -225,8 +250,12 @@ def test_invalid_intensity_metadata_fails_loudly(tmp_path: Path) -> None:
             matrix_path=tmp_path / "intensity_matrix_fov_7.npy",
         )
 
-    wrong_order_spec = build_intensity_matrix_spec(fov_id=FOV_ID, n_spots=0, rounds=[2, 1], channels=[0])
-    with pytest.raises(ValueError, match="FOV 7.*round_order mismatch.*Expected schema"):
+    wrong_order_spec = build_intensity_matrix_spec(
+        fov_id=FOV_ID, n_spots=0, rounds=[2, 1], channels=[0]
+    )
+    with pytest.raises(
+        ValueError, match="FOV 7.*round_order mismatch.*Expected schema"
+    ):
         validate_intensity_matrix_consumer_contract(
             wrong_order_spec,
             spec,
@@ -238,7 +267,16 @@ def test_invalid_intensity_metadata_fails_loudly(tmp_path: Path) -> None:
 
 def test_empty_decoded_table_contract_round_trip(tmp_path: Path) -> None:
     path = tmp_path / "decoded_fov_7.csv"
-    decoded_table = empty_decoded_table(extra_columns=("channel", "fov", "algo", "pattern_valid", "in_codebook", "gating_mode"))
+    decoded_table = empty_decoded_table(
+        extra_columns=(
+            "channel",
+            "fov",
+            "algo",
+            "pattern_valid",
+            "in_codebook",
+            "gating_mode",
+        )
+    )
 
     validated = validate_decoded_table(
         decoded_table,
@@ -249,15 +287,20 @@ def test_empty_decoded_table_contract_round_trip(tmp_path: Path) -> None:
     validated.to_csv(path, index=False)
     reloaded = pd.read_csv(path)
 
-    assert all(column in reloaded.columns for column in DecodedTableSchema().required_columns)
-    assert len(
-        validate_decoded_table(
-            reloaded,
-            fov_id=FOV_ID,
-            path=path,
-            context="stage8a empty decoded read",
+    assert all(
+        column in reloaded.columns for column in DecodedTableSchema().required_columns
+    )
+    assert (
+        len(
+            validate_decoded_table(
+                reloaded,
+                fov_id=FOV_ID,
+                path=path,
+                context="stage8a empty decoded read",
+            )
         )
-    ) == 0
+        == 0
+    )
 
 
 def test_decoded_artifact_writer_preserves_empty_schema(tmp_path: Path) -> None:
@@ -275,21 +318,32 @@ def test_decoded_artifact_writer_preserves_empty_schema(tmp_path: Path) -> None:
 
     reloaded = pd.read_csv(output_path)
     assert len(written) == 0
-    assert all(column in reloaded.columns for column in DecodedTableSchema().required_columns)
+    assert all(
+        column in reloaded.columns for column in DecodedTableSchema().required_columns
+    )
 
 
-def test_decoder_no_spots_writes_three_canonical_decoded_artifacts(tmp_path: Path) -> None:
+def test_decoder_no_spots_writes_three_canonical_decoded_artifacts(
+    tmp_path: Path,
+) -> None:
     gene_list = tmp_path / "genes.csv"
     gene_list.write_text("GeneA,AA\n", encoding="utf-8")
     decoder = build_minimal_decoder(output_dir=tmp_path, gene_list=gene_list)
     paths = get_fov_output_structure(tmp_path, FOV_ID)
     spots_path = paths["spots"] / f"spots_fov_{FOV_ID}.csv"
     matrix_path = paths["extraction"] / f"intensity_matrix_fov_{FOV_ID}.npy"
-    spec = build_intensity_matrix_spec(fov_id=FOV_ID, n_spots=0, rounds=[1, 2], channels=[0])
+    spec = build_intensity_matrix_spec(
+        fov_id=FOV_ID, n_spots=0, rounds=[1, 2], channels=[0]
+    )
 
-    empty_spot_table(extra_columns=("channel", "fov", "algo")).to_csv(spots_path, index=False)
+    empty_spot_table(extra_columns=("channel", "fov", "algo")).to_csv(
+        spots_path, index=False
+    )
     np.save(matrix_path, np.zeros(spec.expected_shape, dtype=np.float32))
-    write_backend_metadata(intensity_matrix_metadata_path(matrix_path), build_intensity_matrix_metadata_payload(spec))
+    write_backend_metadata(
+        intensity_matrix_metadata_path(matrix_path),
+        build_intensity_matrix_metadata_payload(spec),
+    )
 
     decoded = decoder.decode_fov(FOV_ID)
 
@@ -298,8 +352,21 @@ def test_decoder_no_spots_writes_three_canonical_decoded_artifacts(tmp_path: Pat
         decoded_path = paths["decoded"] / f"decoded_fov_{FOV_ID}{suffix}.csv"
         assert decoded_path.exists()
         reloaded = pd.read_csv(decoded_path)
-        assert all(column in reloaded.columns for column in DecodedTableSchema().required_columns)
-        assert len(validate_decoded_table(reloaded, fov_id=FOV_ID, path=decoded_path, context="stage8a no-spots read")) == 0
+        assert all(
+            column in reloaded.columns
+            for column in DecodedTableSchema().required_columns
+        )
+        assert (
+            len(
+                validate_decoded_table(
+                    reloaded,
+                    fov_id=FOV_ID,
+                    path=decoded_path,
+                    context="stage8a no-spots read",
+                )
+            )
+            == 0
+        )
 
 
 def test_decoder_all_filtered_keeps_pre_pattern_diagnostics(tmp_path: Path) -> None:
@@ -317,32 +384,48 @@ def test_decoder_all_filtered_keeps_pre_pattern_diagnostics(tmp_path: Path) -> N
     spots_path = paths["spots"] / f"spots_fov_{FOV_ID}.csv"
     matrix_path = paths["extraction"] / f"intensity_matrix_fov_{FOV_ID}.npy"
     spots = validate_spot_table(
-        pd.DataFrame({"z": [1.0], "y": [2.0], "x": [3.0], "intensity": [4.0], "fov": [FOV_ID]}),
+        pd.DataFrame(
+            {"z": [1.0], "y": [2.0], "x": [3.0], "intensity": [4.0], "fov": [FOV_ID]}
+        ),
         fov_id=FOV_ID,
         path=spots_path,
         context="stage8a all-filtered spot write",
     )
-    spec = build_intensity_matrix_spec(fov_id=FOV_ID, n_spots=1, rounds=[1, 2], channels=[0])
+    spec = build_intensity_matrix_spec(
+        fov_id=FOV_ID, n_spots=1, rounds=[1, 2], channels=[0]
+    )
 
     spots.to_csv(spots_path, index=False)
     np.save(matrix_path, np.ones(spec.expected_shape, dtype=np.float32))
-    write_backend_metadata(intensity_matrix_metadata_path(matrix_path), build_intensity_matrix_metadata_payload(spec))
+    write_backend_metadata(
+        intensity_matrix_metadata_path(matrix_path),
+        build_intensity_matrix_metadata_payload(spec),
+    )
 
     decoded = decoder.decode_fov(FOV_ID)
 
     assert len(decoded) == 0
     main = pd.read_csv(paths["decoded"] / f"decoded_fov_{FOV_ID}.csv")
     goodreads = pd.read_csv(paths["decoded"] / f"decoded_fov_{FOV_ID}_goodreads.csv")
-    pre_pattern = pd.read_csv(paths["decoded"] / f"decoded_fov_{FOV_ID}_pre_pattern_check.csv")
+    pre_pattern = pd.read_csv(
+        paths["decoded"] / f"decoded_fov_{FOV_ID}_pre_pattern_check.csv"
+    )
     assert len(main) == 0
     assert len(goodreads) == 0
     assert len(pre_pattern) == 1
     assert bool(pre_pattern.loc[0, "in_codebook"])
     assert not bool(pre_pattern.loc[0, "pattern_valid"])
-    validate_decoded_table(pre_pattern, fov_id=FOV_ID, path=None, context="stage8a all-filtered pre-pattern read")
+    validate_decoded_table(
+        pre_pattern,
+        fov_id=FOV_ID,
+        path=None,
+        context="stage8a all-filtered pre-pattern read",
+    )
 
 
-def test_decoder_rejects_runtime_empty_gene_map_before_stop_iteration(tmp_path: Path) -> None:
+def test_decoder_rejects_runtime_empty_gene_map_before_stop_iteration(
+    tmp_path: Path,
+) -> None:
     gene_list = tmp_path / "genes.csv"
     gene_list.write_text("GeneA,AA\n", encoding="utf-8")
     decoder = build_minimal_decoder(output_dir=tmp_path, gene_list=gene_list)
@@ -350,13 +433,23 @@ def test_decoder_rejects_runtime_empty_gene_map_before_stop_iteration(tmp_path: 
     paths = get_fov_output_structure(tmp_path, FOV_ID)
     spots_path = paths["spots"] / f"spots_fov_{FOV_ID}.csv"
     matrix_path = paths["extraction"] / f"intensity_matrix_fov_{FOV_ID}.npy"
-    spec = build_intensity_matrix_spec(fov_id=FOV_ID, n_spots=1, rounds=[1, 2], channels=[0])
+    spec = build_intensity_matrix_spec(
+        fov_id=FOV_ID, n_spots=1, rounds=[1, 2], channels=[0]
+    )
 
-    pd.DataFrame({"z": [1.0], "y": [2.0], "x": [3.0], "intensity": [4.0]}).to_csv(spots_path, index=False)
+    pd.DataFrame({"z": [1.0], "y": [2.0], "x": [3.0], "intensity": [4.0]}).to_csv(
+        spots_path, index=False
+    )
     np.save(matrix_path, np.ones(spec.expected_shape, dtype=np.float32))
-    write_backend_metadata(intensity_matrix_metadata_path(matrix_path), build_intensity_matrix_metadata_payload(spec))
+    write_backend_metadata(
+        intensity_matrix_metadata_path(matrix_path),
+        build_intensity_matrix_metadata_payload(spec),
+    )
 
-    with pytest.raises(ValueError, match="Codebook gene-map contract error.*compiled gene map is empty before decoding FOV 7"):
+    with pytest.raises(
+        ValueError,
+        match="Codebook gene-map contract error.*compiled gene map is empty before decoding FOV 7",
+    ):
         decoder.decode_fov(FOV_ID)
 
 
@@ -365,7 +458,9 @@ def test_decoder_rejects_empty_gene_list(tmp_path: Path) -> None:
     gene_list.write_text("", encoding="utf-8")
     decoder = build_minimal_decoder(output_dir=tmp_path, gene_list=gene_list)
 
-    with pytest.raises(ValueError, match="Codebook gene-map contract error.*gene list is empty"):
+    with pytest.raises(
+        ValueError, match="Codebook gene-map contract error.*gene list is empty"
+    ):
         decoder._compile_codebook()
 
 
@@ -380,27 +475,38 @@ def test_decoder_accepts_headered_gene_list(tmp_path: Path) -> None:
     assert list(compiled["gene"]) == ["GeneA"]
 
 
-def test_decoder_rejects_gene_list_that_compiles_to_zero_barcodes(tmp_path: Path) -> None:
+def test_decoder_rejects_gene_list_that_compiles_to_zero_barcodes(
+    tmp_path: Path,
+) -> None:
     gene_list = tmp_path / "too_short_genes.csv"
     gene_list.write_text("GeneA,A\n", encoding="utf-8")
     decoder = build_minimal_decoder(output_dir=tmp_path, gene_list=gene_list)
 
-    with pytest.raises(ValueError, match="Codebook gene-map contract error.*compiled to zero valid barcodes"):
+    with pytest.raises(
+        ValueError,
+        match="Codebook gene-map contract error.*compiled to zero valid barcodes",
+    ):
         decoder._compile_codebook()
 
 
-def test_decoder_rejects_empty_encoding_tables_before_generic_errors(tmp_path: Path) -> None:
+def test_decoder_rejects_empty_encoding_tables_before_generic_errors(
+    tmp_path: Path,
+) -> None:
     gene_list = tmp_path / "genes.csv"
     gene_list.write_text("GeneA,AA\n", encoding="utf-8")
     decoder = build_minimal_decoder(output_dir=tmp_path, gene_list=gene_list)
     decoder.cfg.codebook.encoding_tables = {}
 
-    with pytest.raises(ValueError, match="Codebook gene-map contract error.*encoding_tables is empty"):
+    with pytest.raises(
+        ValueError, match="Codebook gene-map contract error.*encoding_tables is empty"
+    ):
         decoder._compile_codebook()
 
 
 def test_decoder_missing_gene_list_still_fails_loudly(tmp_path: Path) -> None:
-    decoder = build_minimal_decoder(output_dir=tmp_path, gene_list=tmp_path / "missing.csv")
+    decoder = build_minimal_decoder(
+        output_dir=tmp_path, gene_list=tmp_path / "missing.csv"
+    )
 
     with pytest.raises(FileNotFoundError, match="Gene list not found"):
         decoder._compile_codebook()
@@ -424,16 +530,26 @@ def test_signal_miner_qc_sampling_handles_small_spot_counts(
     )
     captured_indices: list[int] | None = None
 
-    def fake_plot_spot_traces(_matrix, spot_indices, _rounds, _channels, output_path=None):
+    def fake_plot_spot_traces(
+        _matrix, spot_indices, _rounds, _channels, output_path=None
+    ):
         nonlocal captured_indices
         _ = output_path
-        captured_indices = [int(index) for index in np.asarray(spot_indices, dtype=np.int64).reshape(-1)]
+        captured_indices = [
+            int(index) for index in np.asarray(spot_indices, dtype=np.int64).reshape(-1)
+        ]
 
     monkeypatch.setattr("pystar.visualization.plot_spot_traces", fake_plot_spot_traces)
 
     miner._generate_qc(matrix, spots_df, [1, 2], [0, 1], FOV_ID)
 
-    debug_path = tmp_path / "Position7" / "output_pystar" / "extraction" / "debug_intensities_fov_7.csv"
+    debug_path = (
+        tmp_path
+        / "Position7"
+        / "output_pystar"
+        / "extraction"
+        / "debug_intensities_fov_7.csv"
+    )
     assert debug_path.exists()
     if n_spots == 0:
         assert captured_indices is None
@@ -443,7 +559,9 @@ def test_signal_miner_qc_sampling_handles_small_spot_counts(
         assert 1 <= len(captured_indices) <= n_spots
 
 
-def test_signal_miner_qc_disabled_skips_sampling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_signal_miner_qc_disabled_skips_sampling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     miner = build_minimal_signal_miner(output_dir=tmp_path, qc_enabled=False)
     called = False
 
@@ -452,7 +570,15 @@ def test_signal_miner_qc_disabled_skips_sampling(tmp_path: Path, monkeypatch: py
         called = True
 
     monkeypatch.setattr("pystar.visualization.plot_spot_traces", fake_plot_spot_traces)
-    miner._generate_qc(np.zeros((0, 1, 1), dtype=np.float32), empty_spot_table(), [1], [0], FOV_ID)
+    miner._generate_qc(
+        np.zeros((0, 1, 1), dtype=np.float32), empty_spot_table(), [1], [0], FOV_ID
+    )
 
     assert called is False
-    assert not (tmp_path / "Position7" / "output_pystar" / "extraction" / "debug_intensities_fov_7.csv").exists()
+    assert not (
+        tmp_path
+        / "Position7"
+        / "output_pystar"
+        / "extraction"
+        / "debug_intensities_fov_7.csv"
+    ).exists()

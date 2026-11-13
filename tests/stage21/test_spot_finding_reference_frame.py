@@ -64,7 +64,9 @@ def test_detection_round_is_warped_before_finding_spots(
         provider=provider,
         algorithm="peak_local_max",
         reference_round=2,
-        peak_local_max=SimpleNamespace(threshold_rel=0.1, min_distance=1, exclude_border=False),
+        peak_local_max=SimpleNamespace(
+            threshold_rel=0.1, min_distance=1, exclude_border=False
+        ),
     )
     cfg = SimpleNamespace(
         dataset=SimpleNamespace(channel_roles={0: "seq"}),
@@ -126,7 +128,9 @@ def test_reference_round_preserves_float32_plateau_coordinates_and_csv(
         provider="native",
         algorithm="peak_local_max",
         reference_round=1,
-        peak_local_max=SimpleNamespace(threshold_rel=0.1, min_distance=1, exclude_border=False),
+        peak_local_max=SimpleNamespace(
+            threshold_rel=0.1, min_distance=1, exclude_border=False
+        ),
     )
     finder = SpotFinder.__new__(SpotFinder)
     finder.cfg = SimpleNamespace(

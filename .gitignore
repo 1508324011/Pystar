@@ -69,3 +69,25 @@ push_to_github.sh
 *.nd2
 results/
 data/
+
+# 凭证与本地配置
+*api*key*
+*apikey*
+*.env
+*.env.*
+*.local
+*.local.*
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*
+*secret*
+*password*
+*.local.jsonc
+*.local.json
+config.local.*
+
+# 本地代理文件
+.omo/
+.pi/

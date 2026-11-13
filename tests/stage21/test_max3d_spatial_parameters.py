@@ -90,7 +90,9 @@ def test_helper_honors_distance_and_explicit_border():
     result = detect_spots_max3d(volume, threshold=0.15, min_dist=3)
     assert result.z.tolist() == [0, 5]
     assert result.y.tolist() == [5, 5]
-    result = detect_spots_max3d(volume, threshold=0.15, min_dist=3, exclude_border=False)
+    result = detect_spots_max3d(
+        volume, threshold=0.15, min_dist=3, exclude_border=False
+    )
     assert result.z.tolist() == [0, 5, 5]
     assert result.y.tolist() == [5, 5, 0]
 
