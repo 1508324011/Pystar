@@ -1,5 +1,6 @@
 # pystar/registration.py
 
+import logging
 import os
 import sys
 import warnings
@@ -60,6 +61,8 @@ from .tiling import (
     stitch_tiles,
 )
 from .visualization import save_registration_qc
+
+logger = logging.getLogger(__name__)
 
 FloatArray = NDArray[np.float32]
 BoolArray = NDArray[np.bool_]
@@ -286,7 +289,6 @@ def compute_global_shift_3d(
     ref_3d_clean: FloatArray,
     mov_3d_clean: FloatArray,
     downsample_factor: int = 1,
-    max_shift: int = 200,
 ) -> tuple[FloatArray, float]:
     """
     [Core] 计算 3D 全局刚性位移。
@@ -304,8 +306,6 @@ def compute_global_shift_3d(
         经过预处理的移动图像 (Z, Y, X)
     downsample_factor : int
         加速倍数
-    max_shift : int
-        最大允许位移
 
     Returns
     -------
@@ -352,14 +352,6 @@ def compute_global_shift_3d(
 
     # 这里我们做一个快速验证
     correlation = 1.0 - error  # 粗略估计
-
-    # 安全检查
-    if np.linalg.norm(real_shift) > max_shift:
-        warnings.warn(
-            f"Global shift {real_shift} exceeds max_shift={max_shift}. "
-            f"Registration may be unreliable!",
-            stacklevel=2,
-        )
 
     return real_shift.astype(np.float32), float(correlation)
 
@@ -2211,7 +2203,6 @@ class RegistrationEngine:
             ref_scope_3d,
             mov_scope_3d,
             downsample_factor=self.reg_cfg.downsample_factor,
-            max_shift=self.reg_cfg.global_max_shift,
         )
         print(
             f"     Global Shift (3D): {global_shift_3d}, Corr (Est): {global_corr:.4f}"
@@ -2301,6 +2292,55 @@ class RegistrationEngine:
                 global_corr=float(global_corr),
                 backend_metadata=backend_metadata,
             )
+
+        # ======================================================================
+        # 步骤1： 按完整参考 FOV 检查全局位移
+        # 1) 数据源为 provider 已恢复原尺度的 zyx 位移和参考 clean FOV 尺寸。
+        # 2) 分轴比较浮点比例；非有限或严格超限时在 warp/local 之前终止。
+        # ======================================================================
+        logger.info("步骤1开始：检查全局位移占完整参考 FOV 的比例")
+        # 1.1 只读取完整尺寸，不使用 scope crop、降采样或 YAML dimensions。
+        full_shape = tuple(
+            int(value) for value in scope_descriptor["full_volume_shape_zyx"]
+        )
+        signed_shift = tuple(float(value) for value in global_shift_3d)
+        params = self.reg_cfg.global_stage.params
+        limits = (
+            params.max_shift_z_fraction,
+            params.max_shift_xy_fraction,
+            params.max_shift_xy_fraction,
+        )
+        axis_fractions = tuple(
+            abs(shift) / size
+            for shift, size in zip(signed_shift, full_shape, strict=True)
+        )
+        # 1.2 保留符号用于日志；判定使用绝对值，等于限制时允许。
+        exceeded_axes = [
+            axis
+            for axis, fraction, limit in zip(
+                "zyx", axis_fractions, limits, strict=True
+            )
+            if fraction > limit
+        ]
+        nonfinite_axes = [
+            axis
+            for axis, shift in zip("zyx", signed_shift, strict=True)
+            if not np.isfinite(shift)
+        ]
+        report = (
+            f"Global shift FOV check: fov_id={fov_id} round_id={round_id} "
+            f"reference_round={ref_round} provider={provider} "
+            f"shift_zyx={signed_shift} full_volume_shape_zyx={full_shape} "
+            f"axis_percent_zyx={tuple(value * 100 for value in axis_fractions)} "
+            f"limit_percent_zyx={tuple(value * 100 for value in limits)} "
+            f"exceeded_axes={','.join(exceeded_axes) or 'none'} "
+            f"nonfinite_axes={','.join(nonfinite_axes) or 'none'}"
+        )
+        logger.info("步骤1结束：%s", report)
+        # 1.3 复用 worker 的异常退出路径，不修改位移或切换 provider。
+        if exceeded_axes or nonfinite_axes:
+            logger.error("%s", report)
+            raise ValueError(report)
         return result
 
     def _compute_post_global_registration_state(

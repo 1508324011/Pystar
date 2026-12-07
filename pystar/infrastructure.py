@@ -829,7 +829,8 @@ class GlobalRegistrationParams(BaseModel):
 
     use_gpu: bool = False
     downsample_factor: int = 4
-    max_shift: int = 200
+    max_shift_z_fraction: float = Field(default=0.10, gt=0, le=1)
+    max_shift_xy_fraction: float = Field(default=0.10, gt=0, le=1)
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -1002,10 +1003,6 @@ class RegistrationConfig(BaseModel):
     @property
     def downsample_factor(self) -> int:
         return self.global_stage.params.downsample_factor
-
-    @property
-    def global_max_shift(self) -> int:
-        return self.global_stage.params.max_shift
 
     @property
     def enable_local(self) -> bool:
