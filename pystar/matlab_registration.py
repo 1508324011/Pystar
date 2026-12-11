@@ -97,7 +97,6 @@ def _build_common_registration_plan(
         ),
         "volume_shape_zyx": [int(value) for value in volume_shape_zyx],
         "downsample_factor": int(config.pipeline.registration.downsample_factor),
-        "global_max_shift": int(config.pipeline.registration.global_max_shift),
         "volume_transfer_mode": matlab_cfg.volume_transfer_mode,
         "input_volume_dtype": matlab_cfg.input_volume_dtype,
         "use_gpu": bool(matlab_cfg.use_gpu),

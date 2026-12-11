@@ -171,7 +171,6 @@ def _matlab_plan_config() -> Any:
         pipeline=SimpleNamespace(
             registration=SimpleNamespace(
                 downsample_factor=4,
-                global_max_shift=200,
                 local_method="demons_3d",
                 demons_3d=SimpleNamespace(
                     num_iter=50,

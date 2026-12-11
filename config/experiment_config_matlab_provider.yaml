@@ -346,7 +346,10 @@ pipeline:
       params:
         downsample_factor: 1
         use_gpu: false
-        max_shift: 200
+        # 完整参考 clean FOV 的分轴比例上限；严格超限即终止当前 Position。
+        # 合法范围 (0, 1]，相等允许；两个 provider 共用 Python 判定。
+        max_shift_z_fraction: 0.10
+        max_shift_xy_fraction: 0.10
 
     # 局部非刚性 refinement。
     local:

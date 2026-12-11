@@ -28,7 +28,9 @@ def _make_engine() -> RegistrationEngine:
         local_method="demons_3d",
         enable_local=True,
         downsample_factor=1,
-        global_max_shift=200,
+        global_stage=SimpleNamespace(
+            params=SimpleNamespace(max_shift_z_fraction=0.10, max_shift_xy_fraction=0.10)
+        ),
         guards=guards,
         reference_round=1,
         demons_3d=SimpleNamespace(use_tiling=False),

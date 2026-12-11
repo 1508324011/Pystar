@@ -406,9 +406,11 @@ pipeline:
         # use_gpu：当前 native phase_corr_3d 主要走 CPU；保持 false。
         use_gpu: false
 
-        # max_shift：允许的最大位移像素范数。
-        # 超过该值会提示配准可能不可靠；过小会误报，过大可能放过错误配准。
-        max_shift: 200
+        # 完整参考 clean FOV 的分轴位移比例上限，合法范围 (0, 1]。
+        # abs(dz)/Z > z 上限或 abs(dy)/Y、abs(dx)/X > xy 上限时终止当前 Position。
+        # 等于上限允许；使用完整尺寸，不使用降采样或 tile 尺寸。
+        max_shift_z_fraction: 0.10
+        max_shift_xy_fraction: 0.10
 
     # 局部非刚性 refinement。
     local:

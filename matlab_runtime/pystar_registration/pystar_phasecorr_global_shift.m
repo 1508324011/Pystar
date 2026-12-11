@@ -1,13 +1,10 @@
-function [shift_zyx, global_corr, peak_value] = pystar_phasecorr_global_shift(ref_zyx, mov_zyx, downsample_factor, max_shift)
+function [shift_zyx, global_corr, peak_value] = pystar_phasecorr_global_shift(ref_zyx, mov_zyx, downsample_factor)
 %PYSTAR_PHASECORR_GLOBAL_SHIFT Compute whole-volume global shift for PyStar.
 %   Inputs are expected in [Z, Y, X] order and the returned shift is the
 %   shift to apply to the moving volume in [dz, dy, dx] order.
 
     if nargin < 3 || isempty(downsample_factor)
         downsample_factor = 1;
-    end
-    if nargin < 4 || isempty(max_shift)
-        max_shift = 200;
     end
 
     if ndims(ref_zyx) ~= 3 || ndims(mov_zyx) ~= 3
@@ -52,12 +49,6 @@ function [shift_zyx, global_corr, peak_value] = pystar_phasecorr_global_shift(re
     if corr_flipped > corr_candidate
         shift_candidate = -shift_candidate;
         corr_candidate = corr_flipped;
-    end
-
-    if norm(shift_candidate) > double(max_shift)
-        warning('pystar_phasecorr_global_shift:LargeShift', ...
-            'Estimated global shift exceeds max_shift=%d (norm=%.3f)', ...
-            round(double(max_shift)), norm(shift_candidate));
     end
 
     shift_zyx = double(shift_candidate);

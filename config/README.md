@@ -135,10 +135,12 @@ pipeline:
 - `reference_round: 1`：配准参考 round。为保持 MATLAB/STATE parity，除非有新证据，不建议改动。
 - `source.method: mip_all_channels`：使用指定测序 channel 的 MIP 作为配准源。
 - `source.mip_channels`：参与 MIP 的 channel，当前为 `0, 1, 2`。
-- `global`：全局 3D phase correlation，当前 `provider: native`，`max_shift: 200`。
+- `global`：全局 3D phase correlation，当前 `provider: native`。`params.max_shift_z_fraction: 0.10` 和 `params.max_shift_xy_fraction: 0.10` 为完整参考 clean FOV 的分轴位移比例上限，合法范围均为 `0 < fraction <= 1`，非法配置直接拒绝。
 - `local`：局部 `demons_3d` refinement，当前 `num_iter: 50`、`smoothing_sigma: 1.0`。
 - 默认 native 示例没有开启 local tiling；MATLAB-provider 示例显式开启 `local.params.demons_3d.use_tiling: true`、`sqrt_pieces: 4`、`tiling_layout_policy: matlab_subtile`，表示 full-FOV 覆盖下按 4x4 subtile 计算 local demons 后 stitch 回完整 flow。
 - `guards.reject_if_correlation_worse: true`：local 候选的中心区域 2D MIP Pearson 相关性严格低于 global-only 时，拒绝 local field，只应用已计算的全局平移；相等时保留 local。`false` 不按该指标拒绝。该指标不直接决定整份工件的 release-valid 状态。此项会改变未来触发拒绝条件的运行结果，不追溯修改或否定既有产物。
+
+全局位移由 native/MATLAB handler 返回后，在 Python 公共入口统一检查：`abs(dz)/Z > max_shift_z_fraction`、`abs(dy)/Y > max_shift_xy_fraction` 或 `abs(dx)/X > max_shift_xy_fraction` 任一成立即抛错，NaN/Inf 位移也抛错。相等允许，比例阈值不取整。`(Z, Y, X)` 只取 `scope_descriptor.full_volume_shape_zyx`，来自参考 clean volume 的完整 shape；不用降采样、tile 或 YAML dimensions。检查发生在 post-global warp/local 之前，沿用当前 Position worker 的异常退出路径，因此不再进入 spot finding、extraction、decoding，也不自动取消其他 Position。通过和失败均用现有日志报告 FOV、round、reference、provider、带符号 zyx 位移、完整尺寸、各轴百分比、限制和超限轴。此项只改变未来超限运行，不改动既有产物。
 
 Transform manifest 的每个轮次都必须包含 shape 为 `(3,)` 且所有分量有限的 `global_shift_3d`。只有采用局部稠密配准时才写 `flow_3d` sidecar；非参考轮通常必须提供该 sidecar。两种显式 global-only 状态是全局相关性低而未运行 local 的 `skipped_low_global_corr`，以及 local 候选相关性变差而拒绝 local 的 `rejected_worse_local_corr`；都搭配 `application_policy: global_only`，只应用全局位移。Gate 0 将它们列入 `accepted_global_only_rounds`，并保持 `expected = delivered ∪ accepted_global_only ∪ missing` 的两两不相交账目。不会写入被拒绝的 flow sidecar。
 
